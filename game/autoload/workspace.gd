@@ -57,6 +57,7 @@ var _synthetic := false
 var _synthetic_t := 0.0
 var _had_samples := false
 var _respawns := 0
+var _lost_at := -1.0        # app-clock seconds when the feed was lost; below 0, it is not
 var _spawned_at := 0.0
 
 
@@ -122,6 +123,10 @@ func _read_loop() -> void:
 
 
 func _on_line(line: String) -> void:
+	# A line the reader queued just before use_synthetic() stopped the
+	# helper must not bring the real apps back onto the scripted day.
+	if _synthetic:
+		return
 	var d = JSON.parse_string(line)
 	if not d is Dictionary:
 		return
@@ -140,18 +145,26 @@ func _on_line(line: String) -> void:
 ## The fast path: on-screen rects by pid, sent whenever a window moves.
 ## On Linux an app's windows can belong to several processes (two Konsole
 ## instances are one app); the helper keys them all under the record's pid.
+## Signalled only when an app's rects really changed: the cockpit's own
+## window (its fit asks to KWin) moves too, and stirring Pace on that kept
+## a still desktop flipping between 30 and 60 fps (2026-10-12).
 func _ingest_windows(by_pid: Dictionary) -> void:
+	var moved := false
 	for id in apps:
 		var app: App = apps[id]
 		if not app.alive:
 			continue
 		var list = by_pid.get(app.wkey if not app.wkey.is_empty() else str(app.pid), [])
+		var before := app.rects.duplicate()
 		app.rects.clear()
 		for r in list:
 			if r is Array and r.size() == 4:
 				app.rects.append(Rect2(float(r[0]), float(r[1]), float(r[2]), float(r[3])))
-	windows_moved.emit()
-	changed.emit()
+		if app.rects != before:
+			moved = true
+	if moved:
+		windows_moved.emit()
+		changed.emit()
 
 
 func _on_closed() -> void:
@@ -175,8 +188,12 @@ func _retry(reason: String) -> void:
 	for id in apps:
 		var app: App = apps[id]
 		if app.alive:
+			# One time for the whole outage, however many respawns it takes:
+			# _ingest knows by it which records the loss withered.
+			if _lost_at < 0.0:
+				_lost_at = clock
 			app.alive = false
-			app.gone = clock
+			app.gone = _lost_at
 			app.active = false
 			app.cpu = 0.0
 	source_name = "none"
@@ -241,7 +258,11 @@ func _ingest(list: Array) -> void:
 			apps[id] = app
 		elif not app.alive:
 			app.alive = true
-			app.seen = clock
+			# Only the feed's loss keeps a stay: the same process back after
+			# a helper respawn. Any other return (a relaunch, a daemon's next
+			# dialog, a web app reopened in a running browser) starts anew.
+			if not (_lost_at >= 0.0 and app.gone == _lost_at and float(raw.get("launched", 0.0)) == app.launched):
+				app.seen = clock
 		app.name = str(raw.get("name", id))
 		app.pid = int(raw.get("pid", 0))
 		app.launched = float(raw.get("launched", 0.0))
@@ -262,6 +283,7 @@ func _ingest(list: Array) -> void:
 			app.gone = clock
 			app.active = false
 			app.cpu = 0.0
+	_lost_at = -1.0  # the first sample back is the only one that keeps stays
 	changed.emit()
 
 

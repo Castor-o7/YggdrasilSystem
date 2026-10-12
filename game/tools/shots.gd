@@ -33,7 +33,7 @@ func _ready() -> void:
 	# Godot frontmost. Branches are grown in by hand since no time passes.
 	Workspace.use_synthetic()
 	Workspace.apps.clear()      # no ghosts of the real apps in the scripted frame
-	tree._branches.clear()
+	tree.clear()
 	Workspace.seek(20.0)
 	await get_tree().process_frame
 	for _i in 60:

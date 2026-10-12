@@ -33,20 +33,50 @@ if [ "$(uname)" = "Linux" ]; then
   echo "-- helper"
   helper/build.sh
 
+  # Built beside $OUT and swapped in by rename, never deleted under a
+  # running copy: Godot chdirs into its executable's folder, and once a
+  # flying cockpit's dist/linux was gone every DirAccess call it made
+  # logged a getcwd error (2026-09-30). A rename keeps its cwd and exe
+  # valid; the old copy waits in $OUT.prev.<pid> and is removed by a
+  # later build once nothing runs from it.
+  NEW=$OUT.new
+  ROOT=$(pwd -P)   # /proc's links are physical; $PWD may hold a symlink
+  reap() {
+    for d in "$OUT".prev.*; do
+      [ -d "$d" ] || continue
+      if for p in /proc/[0-9]*; do readlink "$p/cwd" "$p/exe" 2>/dev/null; done \
+          | sed 's|$|/|' | grep -qF "$ROOT/$d/"; then
+        echo "-- kept $d: a copy still runs from it (quit it; the next build clears it)"
+      else
+        rm -rf "$d"
+      fi
+    done
+  }
+  reap
+
   echo "-- export"
-  rm -rf "$OUT"
-  mkdir -p "$OUT"
-  # A failed export can still leave the bare template at $BIN; drop it
-  # so launch_agent.sh never installs a binary with no game in it.
-  if ! "$GODOT" --path game --headless --export-release "Linux" "../$BIN" || [ ! -x "$BIN" ]; then
-    rm -f "$BIN"
-    echo "export failed: no $BIN"
+  rm -rf "$NEW"
+  mkdir -p "$NEW"
+  # A failed export can still leave the bare template behind; the swap
+  # never happens then, so launch_agent.sh never installs a binary with
+  # no game in it and the last good build stays in place.
+  if ! "$GODOT" --path game --headless --export-release "Linux" "../$NEW/${BIN##*/}" || [ ! -x "$NEW/${BIN##*/}" ]; then
+    rm -rf "$NEW"
+    echo "export failed: $BIN left as it was"
     exit 1
   fi
 
   echo "-- helper beside the binary"
-  cp game/bin/yggapps "$OUT/yggapps"
-  chmod +x "$OUT/yggapps"
+  cp game/bin/yggapps "$NEW/yggapps"
+  chmod +x "$NEW/yggapps"
+
+  if [ -d "$OUT" ]; then
+    mv "$OUT" "$OUT.prev.$$"
+  else
+    rm -f "$OUT"   # a stray file or dead link: nothing can be running from it
+  fi
+  mv "$NEW" "$OUT"
+  reap
 
   echo "-- done: $BIN"
   exit 0

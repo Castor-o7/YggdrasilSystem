@@ -761,6 +761,8 @@ def win_line():
 	owner = owners(groups, remember=False)
 	by_pid = {}
 	for key, a in groups.items():
+		if key.endswith("\0self"):
+			continue    # the cockpit never reads its own rects (no "self" record is kept)
 		rects = [rect(w) for w in a["wins"] if on_screen(w)]
 		if rects:
 			by_pid[win_key(rep_pid(a["pids"], procs), key, a, owner)] = rects

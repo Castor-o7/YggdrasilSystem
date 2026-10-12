@@ -62,6 +62,7 @@ const int CLOUDS = 3;                  // nebula depth slices
 const float PLANE_F = 900.0;           // focal length for the ring plane, px
 const float PLANE_FH = 10800.0;        // focal length times the ship's height above the plane
 const float PLANE_CELL = 3.0;          // world units; Void wraps travel on a multiple
+const float PLANE_WRAP = 1024.0;       // cells per wrap: Void's PLANE_WRAP, kept in step
 const float PLANE_FAR = 400.0;         // depth beyond which the plane is only its horizon
 const float CELL = 150.0;
 const float Z_MIN = 0.08;
@@ -214,11 +215,15 @@ void ring_plane(vec2 p, vec2 origin, float trav, float smear, out float pin, out
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
 			vec2 n = id + vec2(float(x), float(y));
-			float h = hash21(n + 3.3);
+			// Hashed on the cell modulo Void's wrap of plane_travel, so the
+			// wrap re-rolls no particle (an absolute cell re-rolled the whole
+			// field every ~4 min in the ring).
+			vec2 hn = vec2(n.x, mod(n.y, PLANE_WRAP));
+			float h = hash21(hn + 3.3);
 			if (h < 0.72) {
 				continue;
 			}
-			vec2 off = vec2(hash21(n + 5.1), hash21(n + 8.7));
+			vec2 off = vec2(hash21(hn + 5.1), hash21(hn + 8.7));
 			vec2 hw = (n + off) * PLANE_CELL;
 			float zs = hw.y - trav;
 			if (zs < 0.05) {

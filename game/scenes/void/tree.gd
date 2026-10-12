@@ -204,7 +204,10 @@ func _sync(dt: float) -> void:
 
 ## The ghosts that stay: of the quit apps that were open a while, the
 ## latest MAX_GHOSTS to go. Without a bound every dialog and launcher of
-## the day left one, and by afternoon the crown was mostly ghosts.
+## the day left one, and by afternoon the crown was mostly ghosts. While
+## the feed is lost (a helper respawning) every app has withered at once
+## and would outrank the day's ghosts, which fade faster than the respawn
+## comes back: the cap waits for the next sample instead.
 func _kept_ghosts() -> Dictionary:
 	var dead: Array = []
 	for id in _branches:
@@ -218,9 +221,22 @@ func _kept_ghosts() -> Dictionary:
 			dead.append(app)
 	dead.sort_custom(func(a, b): return a.gone > b.gone if a.gone != b.gone else a.id < b.id)
 	var out := {}
-	for i in mini(dead.size(), MAX_GHOSTS):
+	var cap := dead.size() if Workspace.source_name == "none" else MAX_GHOSTS
+	for i in mini(dead.size(), cap):
 		out[dead[i].id] = true
 	return out
+
+
+## Forget every branch, boughs and all (the shots tool, between the live
+## frame and the scripted day).
+func clear() -> void:
+	_branches.clear()
+	for bough in _boughs.values():
+		bough.queue_free()
+	_boughs.clear()
+	_laid.clear()
+	_geom_key = []
+	_signature = []
 
 
 static func _slot_key(id: String) -> float:

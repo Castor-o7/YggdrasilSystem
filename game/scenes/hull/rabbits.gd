@@ -48,6 +48,8 @@ func _floor_half() -> float:
 
 func _process(dt: float) -> void:
 	_life = move_toward(_life, 1.0 if failing else 0.0, dt / FADE)
+	if not failing and _life <= 0.0:
+		_rabbits.clear()  # all hopped off: the next failure starts with one
 	visible = _life > 0.0
 	if not visible:
 		return

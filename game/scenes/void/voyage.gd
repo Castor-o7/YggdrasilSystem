@@ -100,6 +100,9 @@ func skip() -> void:
 		"berth":
 			print("voyage: skip, casting off")
 			_depart()
+		"depart":
+			print("voyage: skip, leaving the departure")
+			_cast_off()
 		_:
 			print("voyage: skip, leaving the %s" % _drive.gear_name())
 			_next_leg()
@@ -186,10 +189,17 @@ func _on_shifted(gear: int) -> void:
 				_berth_left = _rng.randf_range(BERTH[0], BERTH[1]) * 60.0
 				print("voyage: berthed for %d:%02d" % [int(_berth_left / 60.0), int(_berth_left) % 60])
 		"depart":
-			_under_way = 0.0
-			_port_at = _rng.randf_range(PORT_AFTER[0], PORT_AFTER[1]) * 60.0
-			print("voyage: under way again; next port call in %d min" % int(_port_at / 60.0))
-			_next_leg()
+			_cast_off()
+
+
+## Clear of the port: the count to the next port call starts over, then
+## the next leg. A skip mid-departure must do it too, or the port call
+## that is just over would be due again at once.
+func _cast_off() -> void:
+	_under_way = 0.0
+	_port_at = _rng.randf_range(PORT_AFTER[0], PORT_AFTER[1]) * 60.0
+	print("voyage: under way again; next port call in %d min" % int(_port_at / 60.0))
+	_next_leg()
 
 
 ## A weighted pick, never `avoid`.

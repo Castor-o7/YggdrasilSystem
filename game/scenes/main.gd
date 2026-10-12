@@ -191,7 +191,11 @@ func _dock_blocks() -> void:
 	_nerviewer_dock.block = nerv
 	_nerviewer_dock.set_hidden(not hud)
 	add_child(_nerviewer_dock)
-	Workspace.changed.connect(func() -> void: waiting.visible = not _nerviewer_dock.running())
+	# A lost feed (the helper respawning) withers every record; that is not
+	# NERViewer gone, so the label keeps what it last knew.
+	Workspace.changed.connect(func() -> void:
+		if Workspace.source_name == "yggapps":
+			waiting.visible = not _nerviewer_dock.running())
 
 
 ## A window moved under the zen paint: draw fast until it settles, so the
@@ -745,6 +749,7 @@ func _process(dt: float) -> void:
 		var now := Rect2i(win.position, win.size)
 		if now == usable:
 			_fit_given = Rect2i()
+			_fit_tries = 0  # granted: a later move gets FIT_TRIES asks again
 		elif usable == _fit_asked and _fit_given != Rect2i() and now == _fit_given:
 			pass  # KWin's answer to a fit it would not grant: left to it
 		else:
@@ -864,7 +869,16 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			# on transparent; the desktop behind it is not in the frame.
 			# For the real look, use the system screenshot (Cmd-Shift-3,
 			# or Spectacle on Plasma).
+			# Beside the project: found upward from the executable or res://
+			# (res://.. means nothing in an export), else in user://.
 			var stamp := Time.get_datetime_string_from_system().replace(":", "-")
-			var path := ProjectSettings.globalize_path("res://../screenshots/manual_%s.png" % stamp)
-			get_viewport().get_texture().get_image().save_png(path)
-			print("saved ", path)
+			var spec := Paths.find_up("SPEC.md")
+			var dir := spec.get_base_dir().path_join("screenshots") if not spec.is_empty() \
+				else ProjectSettings.globalize_path("user://screenshots")
+			DirAccess.make_dir_recursive_absolute(dir)
+			var path := dir.path_join("manual_%s.png" % stamp)
+			var err := get_viewport().get_texture().get_image().save_png(path)
+			if err == OK:
+				print("saved ", path)
+			else:
+				push_warning("screenshot not saved (%s): %s" % [error_string(err), path])

@@ -385,6 +385,10 @@ static func terminal_set(profile: String, bars := true) -> bool:
 				_qdbus([svc, obj, "org.kde.konsole.Session.setProfile", profile], WRITE_SECS)
 		if bars or not back:
 			_toolbars(svc, not back)
+		# A call that timed out part way left the rest of this Konsole
+		# unasked (its sessions, its bars): owed, so the caller sweeps again.
+		if not back and _wedged.has(svc):
+			all = false
 	return all
 
 
@@ -420,8 +424,11 @@ static func _toolbars(svc: String, hide: bool) -> void:
 		if hide:
 			if _shown_toolbars.has(key):
 				continue  # already put away; a second pass must not forget them
+			var names := _bar_names(svc, win)
+			if names.is_empty():
+				continue  # no answer: nothing recorded, so the next sweep asks again
 			var shown := PackedStringArray()
-			for bar in _bar_names(svc, win):
+			for bar in names:
 				if _qdbus([svc, win, "org.kde.konsole.KXmlGuiWindow.isToolBarVisible", bar]) == "true":
 					shown.append(bar)
 					_qdbus([svc, win, "org.kde.konsole.KXmlGuiWindow.setToolBarVisible", bar, "false"], WRITE_SECS)
@@ -568,43 +575,59 @@ callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript",
 ## new session's windows), so a start that finds no script left over has
 ## nothing to put back, and a Konsole Josh made frameless himself stays so.
 static var _bare = null
+## The frames are still to be put back: a zen-off whose unload or clothe
+## KWin did not answer. The borders script may be gone all the same, so
+## the retry must not take "not loaded" for "nothing to do".
+static var _clothe_owed := false
 
 
-## True when it asked KWin to change something.
+## True when it asked KWin to change something. The state is committed
+## only once KWin has answered: one that did not leaves it unknown (null),
+## so the next call looks again and retries rather than taking the frames
+## as done.
 static func borders(bare: bool) -> bool:
 	if not LINUX or (_bare != null and _bare == bare):
 		return false
-	var first: bool = _bare == null
-	_bare = bare
-	if first and not bare and not _kwin_loaded(BORDERS_PLUGIN):
-		return false
+	if _bare == null and not bare and not _clothe_owed:
+		var loaded := _kwin_loaded(BORDERS_PLUGIN)
+		if _failed:
+			return false  # no answer: still unknown
+		if not loaded:
+			_bare = false
+			return false
+	var ok: bool
 	if bare:
-		_kwin_run(BORDERS_JS, BORDERS_PLUGIN)
+		ok = _kwin_run(BORDERS_JS, BORDERS_PLUGIN)
+		if ok:
+			_clothe_owed = false
 	else:
-		_kwin_unload(BORDERS_PLUGIN)
+		ok = _kwin_unload(BORDERS_PLUGIN)
 		# It unloads itself once it has run: KWin reads a script's file on
 		# a worker thread after run(), so unloading it from here at once
 		# could beat it to the windows.
-		_kwin_run(CLOTHE_JS % (BORDERS_PLUGIN + "_off"), BORDERS_PLUGIN + "_off")
+		ok = _kwin_run(CLOTHE_JS % (BORDERS_PLUGIN + "_off"), BORDERS_PLUGIN + "_off") and ok
+		_clothe_owed = not ok
+	_bare = bare if ok else null
 	return true
 
 
 ## Loads and runs `js` as `plugin`, first unloading any copy left over
-## (KWin will not load a name twice).
-static func _kwin_run(js: String, plugin: String) -> void:
-	_kwin_unload(plugin)
+## (KWin will not load a name twice). True when KWin answered every step.
+static func _kwin_run(js: String, plugin: String) -> bool:
+	var ok := _kwin_unload(plugin)
 	var path := ProjectSettings.globalize_path("user://%s.js" % plugin)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f == null:
 		push_warning("could not write " + path)
-		return
+		return false
 	f.store_string(js)
 	f.close()
 	var id := _qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, plugin], WRITE_SECS)
 	if not id.is_valid_int() or int(id) < 0:
 		push_warning("KWin would not load %s (%s)" % [plugin, id])
-		return
+		return false
 	_qdbus(["org.kde.KWin", "/Scripting/Script" + id, "org.kde.kwin.Script.run"], WRITE_SECS)
+	return ok and not _failed
 
 
 static func _kwin_loaded(plugin: String) -> bool:
@@ -613,8 +636,9 @@ static func _kwin_loaded(plugin: String) -> bool:
 
 ## Unasked: KWin answers false for a name it has not loaded, so asking
 ## first (isScriptLoaded) would only cost a spawn.
-static func _kwin_unload(plugin: String) -> void:
+static func _kwin_unload(plugin: String) -> bool:
 	_qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.unloadScript", plugin], WRITE_SECS)
+	return not _failed
 
 
 # --- The usable screen ----------------------------------------------------------

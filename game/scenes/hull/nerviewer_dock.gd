@@ -76,9 +76,13 @@ func _process(dt: float) -> void:
 	if _timer > 0.0 or block == null or _released:
 		return
 	_timer = POLL
-	block.bare = running()
-	# Failing: launched (or given up on) and still not here, past the grace.
-	block.failing = _launched and not running() and Workspace.clock > LAUNCH_GRACE * 2.0
+	# Only a live feed says where NERViewer is: one lost (the helper
+	# respawning) withers every record, and the sigil must not smoke over a
+	# guest that is still there. The last known state stands meanwhile.
+	if Workspace.source_name == "yggapps":
+		block.bare = running()
+		# Failing: launched (or given up on) and still not here, past the grace.
+		block.failing = _launched and not running() and Workspace.clock > LAUNCH_GRACE * 2.0
 	if OS.get_name() == "macOS" and running() and _hidden != _want_hidden:
 		_hidden = _want_hidden
 		Osa.fire(HIDE % [BUNDLE_ID, "true" if _hidden else "false"])
@@ -104,7 +108,6 @@ func _screen_rect() -> Rect2i:
 
 
 func _write(rect: Rect2i) -> void:
-	DirAccess.make_dir_recursive_absolute(_dock_path.get_base_dir())
 	var cfg := ConfigFile.new()
 	cfg.set_value("dock", "rect", rect)
 	cfg.set_value("dock", "by", "Yggdrasil System")
@@ -114,8 +117,14 @@ func _write(rect: Rect2i) -> void:
 	cfg.set_value("dock", "program", OS.get_executable_path().get_file())
 	# Written aside and renamed over: ConfigFile.save truncates first, and
 	# NERViewer polling in that instant would read an empty file.
+	# The folder is made only when the save finds it missing: every
+	# DirAccess call logs an error once a rebuild has deleted the cwd.
 	var tmp := _dock_path + ".tmp"
-	if cfg.save(tmp) != OK or DirAccess.rename_absolute(tmp, _dock_path) != OK:
+	var saved := cfg.save(tmp) == OK
+	if not saved:
+		DirAccess.make_dir_recursive_absolute(_dock_path.get_base_dir())
+		saved = cfg.save(tmp) == OK
+	if not saved or DirAccess.rename_absolute(tmp, _dock_path) != OK:
 		DirAccess.remove_absolute(tmp)
 		push_warning("could not write " + _dock_path)
 
@@ -171,6 +180,11 @@ func _launch_linux() -> void:
 			else _exit_code(_which("systemctl"), start.slice(1))
 		if code == 0:
 			print("NERViewer dock: started ", AGENT, ".service")
+			return
+		if code == 124 or code == 137:
+			# timeout cut systemctl's wait short; the job stays queued in the
+			# manager and the unit comes up on its own. No second copy.
+			print("NERViewer dock: ", AGENT, ".service is slow to start; leaving it to systemd")
 			return
 		print("NERViewer dock: ", AGENT, ".service would not start (", code, "); trying the export")
 	var exe := Paths.find_up(LINUX_SIBLING % Engine.get_architecture_name())

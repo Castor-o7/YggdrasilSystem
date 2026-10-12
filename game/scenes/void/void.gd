@@ -31,6 +31,7 @@ const NEBULA_DISSOLVE := 1.5
 const RING_DISSOLVE := 1.5
 const PLANE_RATE := 250.0
 const PLANE_CELL := 3.0
+const PLANE_WRAP := 1024.0   # cells per wrap of _plane; the shader hashes modulo the same
 const PLANE_STREAK := 0.15
 
 const DriveScript := preload("res://scenes/void/drive.gd")
@@ -112,7 +113,7 @@ func _process(dt: float) -> void:
 	_mat.set_shader_parameter("nebula", _nebula)
 	_mat.set_shader_parameter("cloud_travel", cloud_travel)
 	_ring = move_toward(_ring, 1.0 if drive.gear == drive.RING else 0.0, dt / RING_DISSOLVE)
-	_plane = fposmod(_plane + rate() * dt * PLANE_RATE, PLANE_CELL * 1024.0)
+	_plane = fposmod(_plane + rate() * dt * PLANE_RATE, PLANE_CELL * PLANE_WRAP)
 	_mat.set_shader_parameter("ring", _ring)
 	_mat.set_shader_parameter("plane_travel", _plane)
 	_mat.set_shader_parameter("plane_smear", rate() * PLANE_RATE * PLANE_STREAK)
