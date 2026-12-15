@@ -420,6 +420,85 @@ rects at 60 Hz and prints `{"win": {"<pid>": [[x,y,w,h]]}}` only when
 something moved, so the zen paint stays locked to a dragged window; the
 cockpit runs at 60 fps in zen for the same reason.
 
+## The rally feed
+
+The rally bridge (docs/rally-bridge/) reads a running rally through one
+autoload, `Rally` (`autoload/rally.gd`, YGG-1), the way the tree reads
+the desktop through `Workspace`. It owns one `RallySource`
+(`rally/rally_source.gd`): the yggrally helper (YGG-3), or a scripted
+`SyntheticRallySource` (`rally/rally_synthetic.gd`, YGG-2). It is inert
+until the rally mode calls `use_synthetic(scenario)` or `use_source()`,
+so a cockpit out of rally mode pays nothing. Read-only throughout.
+
+**For the tree**, the same four names Workspace gives: `apps` (one
+`Rally.Team` per team, a `Workspace.App` with the rally's facts beside),
+`alive_apps()`, `source_name` and `clock`. A team fills App's fields as
+follows: `id` and `name` are the team. `launched` is its claim's start.
+`windows` is its sessions on the roster, and `visible` the working ones.
+`cpu` is heat: 0.8 while a job runs, else fading over the stall window
+since its last record. `active` marks the newest record. `hidden` means
+it's resting, and `alive` that it's in the open rally. Beside those:
+`story`, `part`, `claim_since`, `last_record`, `running`, `resting`,
+`stall`, `wake` and `activity`. `source_name` is `rally` (helper,
+service up), `scripted` (synthetic, service up) or `none`. `none` means
+no source is running, the service is down, or the source failed or went
+silent for six intervals. Under `none`, every team withers to a ghost at
+one loss time and revives in place on the first good read, as
+Workspace's apps do. With Marshal down and the service up, the name
+holds and the session facts keep their last value. A team withers for
+good only when a good read no longer lists it.
+
+**For the instruments**, `state` holds the last good value of each
+section, as the feed sent it. `up(section)`, `reason(section)` and
+`age(section)` say whether its source is up, why not, and how long ago
+it was read. Signals: `changed`, `source_changed`, `failed(reason)` (the
+source itself gone), `stalled(reason)` (silent), `records_added(list)`
+for the ticker (`records` keeps the last 32), `event(kind, data)` and
+`backlog(data)` for the journey.
+
+**The lines.** One JSON object per line, each with `t` (unix seconds)
+and `kind`. Times inside are unix ms. A missing field means not read,
+never zero. Agent-written text (names, stories) is drawn only as plain
+text.
+
+    {"kind":"state", "interval":30,
+     "service":{"up":true, "commit", "read_at_ms"} | {"up":false, "reason", "since_ms"},
+     "rally":{"open", "name", "projects", "opened_at_ms"},        # only with the service up,
+     "ledger":{"head"},                                            # as are the rest of
+     "roadmaps":[{"prefix", "done", "total", "cleared"}],          # these, to "teams"
+     "waiting":{"count", "rows":[{"story", "part"?, "team", "age_ms", "read_commit"?}]},
+     "inbox":{"open", "urgent"},
+     "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
+     "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
+               "last_record_ms", "running", "resting", "stall",
+               "session"?:{"count", "working", "wake", "activity"}}],
+     "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms"},
+     "lamplighter":{"up", "read_at_ms", "on_watch", "daemons":[{"name", "up"}],
+                    "tmp":{"used", "total"}, "disk":{"used_frac"}}}
+    {"kind":"records", "after":N, "records":[{"seq", "at_ms", "change", "story", "team", "commit"?}]}
+    {"kind":"events", "events":[{"kind":"rally_opened"|"rally_closed"|"landed"|"need_set"|"need_cleared", "seq", ...}]}
+    {"kind":"events", "backlog":true, "from", "to", "counts":{"landed", "rally_opened", "rally_closed"},
+     "latest":{"landed":{"story", "commit"}}, "need":{"was", "now"}}
+
+A team's `session` is missing while Marshal is down. Its `story` and
+claim are missing while it holds no claim. `lamplighter` follows the
+lamplighter's report, whose shape is still to be agreed with that lane.
+
+**The scenarios** (`SyntheticRallySource.SCENARIOS`) play the mockup's
+rally 0xC, with a state line every 2 s and a record every 7 s:
+- `calm`: sleek-moth parks at 8 s, and landings are records whose kind
+  is merge.
+- `caution`: vibrant-gull drops its claim and stalls from 15 s, and the
+  operator is needed from 25 s to 55 s.
+- `service_down`: the service is unreachable from 15 s to 45 s. It comes
+  back with the missed records and one backlog line.
+- `marshal_down`: the roster can't be read from 15 s to 45 s.
+- `voyage`: the rally opens at 5 s, the operator is needed from 30 s to
+  40 s, and the rally closes at 80 s.
+
+`seek(t)` jumps to a moment. `tools/rally_probe.tscn` checks the whole
+contract headless against every scenario and exits 1 on any failure.
+
 ## Plan
 
 1. Void layer — done 2026-09-09, first frames in screenshots/.

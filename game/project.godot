@@ -21,6 +21,7 @@ run/flush_stdout_on_print=true
 Palette="*res://autoload/palette.gd"
 Pace="*res://autoload/pace.gd"
 Workspace="*res://autoload/workspace.gd"
+Rally="*res://autoload/rally.gd"
 
 [display]
 

@@ -1,0 +1,262 @@
+class_name SyntheticRallySource
+extends RallySource
+## Scripted rallies, after NERViewer's SyntheticStatSource: the bridge is
+## built against these before live data exists. Every line is shaped as the
+## yggrally helper sends it (SPEC.md "The rally feed"), so nothing above the
+## Rally autoload can tell them apart but by source_name().
+##
+## The cast is the mockup's: rally 0xC on DSM, four teams at work and one
+## that parks early. Every scenario plays the same ledger (a record every
+## RECORD_EVERY seconds, its kind cycling through KINDS, a merge being a
+## landing); what differs is what goes wrong, from FAULT_AT to FAULT_END:
+##
+##   calm          nothing; two landings a minute or so apart.
+##   caution       vibrant-gull drops its claim and goes quiet (a stall row),
+##                 and the operator is needed from 25 s to 55 s.
+##   service_down  the service is unreachable; at FAULT_END it comes back with
+##                 the missed records and one coalesced backlog line.
+##   marshal_down  the roster can't be read: teams lose their session facts.
+##   voyage        no rally until 5 s, then the rally opens, the operator is
+##                 needed from 30 s to 40 s, and it closes at 80 s.
+##
+## seek(t) jumps to a moment, sending that moment's state and no events.
+
+const INTERVAL := 2.0
+const RECORD_EVERY := 7.0
+const FAULT_AT := 15.0
+const FAULT_END := 45.0
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage"]
+const HEAD0 := 3418
+const OPENED_AGO := 2 * 3600 + 41 * 60   # T+02:41, as the mockup
+## name, story, part, claim minutes ago at t=0, running a job, sessions
+const TEAMS := [
+	["deft-pelican", "DSM-125", 1, 38.0, false, 1],
+	["steely-ridge", "DSM-52", 0, 12.0, false, 1],
+	["vibrant-gull", "DSM-127", 0, 21.0, false, 1],
+	["balmy-earwig", "DSM-106", 0, 50.0, true, 2],
+]
+const PARKS_AT := 8.0                    # sleek-moth leaves the rally
+const KINDS := ["submit", "verify", "claim", "merge", "submit", "verify", "send_back"]
+
+var scenario := "calm"
+var speed := 1.0
+
+var _t := 0.0
+var _acc := 0.0
+var _epoch := 0.0           # unix seconds at t = 0
+var _missed_from := -1      # first seq the service's outage hid; below 0, none
+
+
+func source_name() -> String:
+	return "synthetic/" + scenario
+
+
+func is_synthetic() -> bool:
+	return true
+
+
+func start() -> void:
+	assert(scenario in SCENARIOS, "unknown rally scenario %s" % scenario)
+	_epoch = Time.get_unix_time_from_system() - _t
+	set_process(true)
+	line.emit(state_at(_t))
+
+
+func stop() -> void:
+	set_process(false)
+
+
+## Jump to a moment: its state, and no events or records on the way.
+func seek(t: float) -> void:
+	_t = t
+	_acc = 0.0
+	_missed_from = -1
+	_epoch = Time.get_unix_time_from_system() - t
+	line.emit(state_at(t))
+
+
+func now() -> float:
+	return _t
+
+
+func _process(dt: float) -> void:
+	var t0 := _t
+	_t += dt * speed
+	_play_between(t0, _t)
+	_acc += dt * speed
+	while _acc >= INTERVAL:
+		_acc -= INTERVAL
+		line.emit(state_at(_t))
+
+
+# --- The script --------------------------------------------------------------
+
+func _service_up(t: float) -> bool:
+	return not (scenario == "service_down" and t >= FAULT_AT and t < FAULT_END)
+
+
+func _marshal_up(t: float) -> bool:
+	return not (scenario == "marshal_down" and t >= FAULT_AT and t < FAULT_END)
+
+
+func _rally_open(t: float) -> bool:
+	return scenario != "voyage" or (t >= 5.0 and t < 80.0)
+
+
+func _need(t: float) -> bool:
+	match scenario:
+		"caution":
+			return t >= 25.0 and t < 55.0
+		"voyage":
+			return t >= 30.0 and t < 40.0
+	return false
+
+
+func _gull_quiet(t: float) -> bool:
+	return scenario == "caution" and t >= FAULT_AT
+
+
+## Scenario events other than landings, which come from the ledger's merges.
+func _script_events() -> Array:
+	match scenario:
+		"caution":
+			return [[25.0, "need_set"], [55.0, "need_cleared"]]
+		"voyage":
+			return [[5.0, "rally_opened"], [30.0, "need_set"], [40.0, "need_cleared"], [80.0, "rally_closed"]]
+	return []
+
+
+func _ms(t: float) -> int:
+	return int((_epoch + t) * 1000.0)
+
+
+## The k-th record (k >= 1) falls at k * RECORD_EVERY.
+func _record(k: int) -> Dictionary:
+	var t := k * RECORD_EVERY
+	var kind: String = KINDS[k % KINDS.size()]
+	var live := _live_teams(t)
+	var team: Array = live[k % live.size()] if not live.is_empty() else TEAMS[0]
+	var r := {"seq": HEAD0 + k, "at_ms": _ms(t), "change": kind, "story": team[1], "team": team[0]}
+	if kind == "merge" or kind == "verify":
+		r["commit"] = "%07x" % (0xc60f5e0 + k)
+	return r
+
+
+## Teams that write records at t: in the open rally, and not gone quiet.
+func _live_teams(t: float) -> Array:
+	if not _rally_open(t):
+		return []
+	var out := []
+	for e in TEAMS:
+		if e[0] == "vibrant-gull" and _gull_quiet(t):
+			continue
+		out.append(e)
+	return out
+
+
+func _play_between(t0: float, t1: float) -> void:
+	var fresh := []
+	var events := []
+	for k in range(int(floor(t0 / RECORD_EVERY)) + 1, int(floor(t1 / RECORD_EVERY)) + 1):
+		if k < 1 or _live_teams(k * RECORD_EVERY).is_empty():
+			continue
+		var r := _record(k)
+		if not _service_up(k * RECORD_EVERY):
+			if _missed_from < 0:
+				_missed_from = r["seq"]
+			continue
+		fresh.append(r)
+		if r["change"] == "merge":
+			events.append({"kind": "landed", "seq": r["seq"], "story": r["story"], "commit": r["commit"], "team": r["team"]})
+	for e in _script_events():
+		if e[0] > t0 and e[0] <= t1:
+			events.append({"kind": e[1], "seq": HEAD0 + int(floor(e[0] / RECORD_EVERY)), "rally": "0xC"})
+	# The service is back: the missed records, then one line for the gap.
+	if scenario == "service_down" and FAULT_END > t0 and FAULT_END <= t1 and _missed_from >= 0:
+		var missed := []
+		var counts := {"landed": 0, "rally_opened": 0, "rally_closed": 0}
+		var latest := {}
+		for k in range(1, int(floor(t1 / RECORD_EVERY)) + 1):
+			var r := _record(k)
+			if r["seq"] < _missed_from or _service_up(k * RECORD_EVERY):
+				continue
+			missed.append(r)
+			if r["change"] == "merge":
+				counts["landed"] += 1
+				latest["landed"] = {"story": r["story"], "commit": r["commit"]}
+		line.emit({"t": _epoch + t1, "kind": "records", "after": _missed_from - 1, "records": missed})
+		line.emit({"t": _epoch + t1, "kind": "events", "backlog": true,
+			"from": _missed_from - 1, "to": HEAD0 + int(floor(t1 / RECORD_EVERY)),
+			"counts": counts, "latest": latest, "need": {"was": false, "now": _need(t1)}})
+		_missed_from = -1
+	if not fresh.is_empty():
+		line.emit({"t": _epoch + t1, "kind": "records", "after": int(fresh[0]["seq"]) - 1, "records": fresh})
+	if not events.is_empty():
+		line.emit({"t": _epoch + t1, "kind": "events", "events": events})
+
+
+## The whole state at t, as one "state" line.
+func state_at(t: float) -> Dictionary:
+	var d := {"t": _epoch + t, "kind": "state", "interval": INTERVAL}
+	if _service_up(t):
+		d["service"] = {"up": true, "commit": "6640f4b", "read_at_ms": _ms(t)}
+		var open := _rally_open(t)
+		d["rally"] = {"open": open, "name": "0xC", "projects": ["DSM"],
+			"opened_at_ms": _ms(5.0) if scenario == "voyage" else _ms(-OPENED_AGO)}
+		d["ledger"] = {"head": HEAD0 + int(floor(t / RECORD_EVERY))}
+		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]
+		d["waiting"] = {"count": 2, "rows": [
+			{"story": "DSM-125", "part": 1, "team": "deft-pelican", "age_ms": int((4.0 * 60 + t) * 1000), "read_commit": "c60f5ef"},
+			{"story": "DSM-131", "team": "steely-ridge", "age_ms": int((6.0 * 60 + t) * 1000)},
+		]}
+		d["inbox"] = {"open": 1, "urgent": 1} if _need(t) else {"open": 0, "urgent": 0}
+		var rows := []
+		if _gull_quiet(t):
+			rows.append({"team": "vibrant-gull", "row": "missed_check_in"})
+		d["stalls"] = {"window_ms": 1800000, "window_from": "default", "rows": rows}
+		d["teams"] = _teams_at(t) if open else []
+	else:
+		d["service"] = {"up": false, "reason": "the service took too long to reply", "since_ms": _ms(FAULT_AT)}
+	if _marshal_up(t):
+		d["marshal"] = {"up": true, "sessions": 7, "read_at_ms": _ms(t)}
+	else:
+		d["marshal"] = {"up": false, "reason": "couldn't reach the daemon at ws://localhost:6155 within 10s", "since_ms": _ms(FAULT_AT)}
+	d["lamplighter"] = {"up": true, "read_at_ms": _ms(t), "on_watch": "cobalt-bream",
+		"daemons": [
+			{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _marshal_up(t)},
+			{"name": "digest", "up": true}, {"name": "ci-local", "up": true}],
+		"tmp": {"used": 4.1e9, "total": 16e9}, "disk": {"used_frac": 0.52}}
+	return d
+
+
+func _teams_at(t: float) -> Array:
+	var out := []
+	for i in TEAMS.size():
+		var e: Array = TEAMS[i]
+		var quiet: bool = e[0] == "vibrant-gull" and _gull_quiet(t)
+		var team := {"name": e[0], "running": e[4] and not quiet, "resting": false,
+			"first_record_ms": _ms(-OPENED_AGO + 60.0 * i),
+			"last_record_ms": _last_record_ms(e[0], t), "stall": "missed_check_in" if quiet else ""}
+		if not quiet:
+			team["story"] = e[1]
+			team["part"] = e[2]
+			team["claim_since_ms"] = _ms(-60.0 * e[3]) if scenario != "voyage" else _ms(5.0)
+		if _marshal_up(t):
+			team["session"] = {"count": e[5], "working": 0 if quiet else e[5],
+				"wake": "waiting" if quiet else "channel", "activity": "idle" if quiet else "working"}
+		out.append(team)
+	if t < PARKS_AT and scenario != "voyage":
+		out.append({"name": "sleek-moth", "story": "", "resting": true, "first_record_ms": _ms(-OPENED_AGO),
+			"last_record_ms": _ms(-20.0 * 60), "session": {"count": 1, "working": 0, "wake": "waiting", "activity": "idle"}})
+	return out
+
+
+## A team's newest record at t: the last one of the schedule that was its,
+## else some minutes before the scenario began (24 for the quiet gull).
+func _last_record_ms(team: String, t: float) -> int:
+	for k in range(int(floor(t / RECORD_EVERY)), 0, -1):
+		var live := _live_teams(k * RECORD_EVERY)
+		if not live.is_empty() and live[k % live.size()][0] == team:
+			return _ms(k * RECORD_EVERY)
+	var minutes := 24.0 if team == "vibrant-gull" else 3.0
+	return _ms(-60.0 * minutes)

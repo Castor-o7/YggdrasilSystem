@@ -1,0 +1,343 @@
+extends Node
+## "Rally": the rally as the cockpit sees it. It owns one RallySource (the
+## yggrally helper, or a synthetic scenario), keeps the last known value of
+## every section with its age, and keeps one App-shaped record per team, so
+## the tree can read it in place of Workspace. Nothing else in the art layer
+## touches the feed. Read-only: nothing here writes to Rally or Marshal.
+##
+## The tree's contract (docs/rally-bridge/02-tree.md) is the same four names
+## Workspace gives: `apps`, `alive_apps()`, `source_name` and `clock`.
+##
+## source_name:
+##   "rally"     the helper reads the service;
+##   "scripted"  a synthetic scenario, with its service up;
+##   "none"      nothing is reading the service: none started, the service
+##               down, the source failed or gone silent. The teams wither to
+##               ghosts with their stays kept, and revive on the first good
+##               read, as Workspace's apps do when its helper is lost.
+##
+## Inert until told: no source runs, and nothing costs, until something calls
+## use_synthetic() or use_source(). The rally mode toggle (M2) does that.
+
+signal changed
+signal source_changed(name: String)
+## The source itself is gone (helper missing or exited). Its reason, for the
+## help card, never the hull.
+signal failed(reason: String)
+## The source is alive but has sent nothing for STALL_INTERVALS intervals.
+signal stalled(reason: String)
+## New ledger records for the ticker, oldest first.
+signal records_added(list: Array)
+## A rally event: "rally_opened", "rally_closed", "landed", "need_set" or
+## "need_cleared", with the event's own fields.
+signal event(kind: String, data: Dictionary)
+## One coalesced line for everything missed while the feed was down.
+signal backlog(data: Dictionary)
+
+const STALL_INTERVALS := 6
+const RECORDS_KEPT := 32
+## What each section is read from. A section is up while its source is.
+const FROM := {
+	"service": "service", "rally": "service", "ledger": "service",
+	"roadmaps": "service", "waiting": "service", "inbox": "service",
+	"stalls": "service", "teams": "service",
+	"marshal": "marshal", "lamplighter": "lamplighter",
+}
+
+
+## One team, shaped as Workspace.App so the tree reads it unchanged, with
+## the rally's own facts beside. App's fields, as a team fills them:
+## id, name: the team (its session's nickname). pid 0, rects empty.
+## launched: unix seconds the claim began, else the team's first record.
+## windows: its sessions on the roster; visible: those not idle.
+## cpu: heat, 0..1: 0.8 while a job runs, else fading over the stall window
+##   since its last record. active: the team with the newest record.
+## hidden: declared resting. alive: in the open rally and the service read.
+class Team extends "res://autoload/workspace.gd".App:
+	var story := ""
+	var part := 0
+	var claim_since := 0.0    # unix seconds; 0 without a claim
+	var last_record := 0.0    # unix seconds of its newest record; 0 if none
+	var running := false      # a job of its own runs (a gate, a build)
+	var resting := false
+	var stall := ""           # a `rally stalls` row, or ""
+	var wake := ""            # Marshal's wake: waiting, channel, busy, none
+	var activity := ""        # the session's declared activity
+
+
+var apps: Dictionary[String, Team] = {}
+var source_name := "none"
+var clock := 0.0            # seconds since Rally started
+## Last good value of each section (see FROM), as the feed sent it.
+var state := {}
+## The newest ledger records, oldest first, at most RECORDS_KEPT.
+var records: Array = []
+## Seconds between the source's state lines, as it last said.
+var interval := 30.0
+
+var _source: RallySource
+var _got := {}              # section -> clock when last read good
+var _up := {}               # source ("service", ...) -> {up, reason, since}
+var _last_line := -1.0      # clock of the last line; below 0, none yet
+var _stalled := false
+var _lost_at := -1.0        # clock when the teams were lost; below 0, not lost
+
+
+func _process(dt: float) -> void:
+	clock += dt
+	if _source == null or _last_line < 0.0 or _stalled:
+		return
+	if clock - _last_line > STALL_INTERVALS * interval:
+		_stalled = true
+		var why := "no word from %s in %d s" % [_source.source_name(), int(clock - _last_line)]
+		_set_down("service", why)
+		_lose_teams()
+		stalled.emit(why)
+		changed.emit()
+
+
+# --- Choosing a source -------------------------------------------------------
+
+## Play a scripted scenario: "calm", "caution", "service_down" or
+## "marshal_down" (SyntheticRallySource.SCENARIOS).
+func use_synthetic(scenario := "calm") -> SyntheticRallySource:
+	var src := SyntheticRallySource.new()
+	src.scenario = scenario
+	use_source(src)
+	return src
+
+
+func use_source(src: RallySource) -> void:
+	stop()
+	_source = src
+	add_child(src)
+	src.line.connect(ingest)
+	src.failed.connect(_on_failed)
+	_last_line = clock   # a source that never speaks stalls too
+	src.start()
+
+
+## Stop and drop the source. The last known state is kept, dated; the teams
+## go to ghosts, since nothing reads them any more.
+func stop() -> void:
+	if _source == null:
+		return
+	_source.line.disconnect(ingest)
+	_source.failed.disconnect(_on_failed)
+	_source.retire()
+	_source = null
+	_last_line = -1.0
+	_stalled = false
+	_set_down("service", "stopped")
+	_lose_teams()
+	changed.emit()
+
+
+func source() -> RallySource:
+	return _source
+
+
+func _on_failed(reason: String) -> void:
+	_set_down("service", reason)
+	_lose_teams()
+	failed.emit(reason)
+	changed.emit()
+
+
+# --- Reading the state -------------------------------------------------------
+
+func alive_apps() -> Array:
+	var out := []
+	for id in apps:
+		if apps[id].alive:
+			out.append(apps[id])
+	return out
+
+
+## Whether a section's source is up now. Unknown sections are down.
+func up(section: String) -> bool:
+	return bool(_up.get(FROM.get(section, section), {}).get("up", false))
+
+
+## Why a section's source is down, in a few words; "" while up.
+func reason(section: String) -> String:
+	var s: Dictionary = _up.get(FROM.get(section, section), {})
+	if s.get("up", false):
+		return ""
+	return str(s.get("reason", "not read yet"))
+
+
+## Seconds since the section was last read good; INF if never.
+func age(section: String) -> float:
+	if not _got.has(section):
+		return INF
+	return clock - float(_got[section])
+
+
+# --- Ingest ------------------------------------------------------------------
+
+## One line of the feed. Public so a probe can feed lines by hand.
+func ingest(d: Dictionary) -> void:
+	_last_line = clock
+	if _stalled:
+		_stalled = false
+	match str(d.get("kind", "")):
+		"state":
+			_ingest_state(d)
+		"records":
+			_ingest_records(d.get("records", []))
+		"events":
+			if bool(d.get("backlog", false)):
+				backlog.emit(d)
+			else:
+				for e in d.get("events", []):
+					if e is Dictionary:
+						event.emit(str(e.get("kind", "")), e)
+
+
+func _ingest_state(d: Dictionary) -> void:
+	interval = maxf(float(d.get("interval", interval)), 0.1)
+	var service: Dictionary = d.get("service", {})
+	var service_up := bool(service.get("up", false))
+	if service_up:
+		_set_up("service")
+		for section in ["service", "rally", "ledger", "roadmaps", "waiting", "inbox", "stalls"]:
+			if d.has(section):
+				state[section] = d[section]
+				_got[section] = clock
+	else:
+		_set_down("service", str(service.get("reason", "the service is down")))
+	for section in ["marshal", "lamplighter"]:
+		if not d.has(section) or not d[section] is Dictionary:
+			continue
+		var s: Dictionary = d[section]
+		if bool(s.get("up", true)):
+			_set_up(section)
+			state[section] = s
+			_got[section] = clock
+		else:
+			_set_down(section, str(s.get("reason", "down")))
+	if service_up and d.get("teams") is Array:
+		_ingest_teams(d["teams"])
+		state["teams"] = d["teams"]
+		_got["teams"] = clock
+	elif not service_up:
+		_lose_teams()
+	_name_source(service_up)
+	changed.emit()
+
+
+func _ingest_teams(list: Array) -> void:
+	var present := {}
+	var newest := ""
+	var newest_at := 0.0
+	var window_s := float(state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
+	var now := Time.get_unix_time_from_system()
+	for raw in list:
+		if not raw is Dictionary:
+			continue
+		var id := str(raw.get("name", ""))
+		if id.is_empty():
+			continue
+		present[id] = true
+		var team: Team = apps.get(id)
+		if team == null:
+			team = Team.new()
+			team.id = id
+			team.name = id
+			team.seen = clock
+			apps[id] = team
+		elif not team.alive:
+			team.alive = true
+			# Only the feed's loss keeps a stay; any other return starts anew.
+			if not (_lost_at >= 0.0 and team.gone == _lost_at):
+				team.seen = clock
+		team.story = str(raw.get("story", ""))
+		team.part = int(raw.get("part", 0))
+		team.claim_since = float(raw.get("claim_since_ms", 0)) / 1000.0
+		team.last_record = float(raw.get("last_record_ms", 0)) / 1000.0
+		team.running = bool(raw.get("running", false))
+		team.resting = bool(raw.get("resting", false))
+		team.stall = str(raw.get("stall", ""))
+		team.launched = team.claim_since if team.claim_since > 0.0 else float(raw.get("first_record_ms", 0)) / 1000.0
+		team.hidden = team.resting
+		# Without a roster read (Marshal down) the session facts hold.
+		var session = raw.get("session")
+		if session is Dictionary:
+			team.windows = int(session.get("count", 0))
+			team.visible = int(session.get("working", 0))
+			team.wake = str(session.get("wake", ""))
+			team.activity = str(session.get("activity", ""))
+		if team.running:
+			team.cpu = 0.8
+		elif team.last_record > 0.0:
+			team.cpu = 0.5 * clampf(1.0 - (now - team.last_record) / window_s, 0.0, 1.0)
+		else:
+			team.cpu = 0.0
+		if team.last_record > newest_at:
+			newest_at = team.last_record
+			newest = id
+	for id in apps:
+		var team: Team = apps[id]
+		team.active = id == newest
+		if team.alive and not present.has(id):
+			team.alive = false
+			team.gone = clock
+			team.active = false
+			team.cpu = 0.0
+	_lost_at = -1.0
+
+
+func _ingest_records(list: Array) -> void:
+	var fresh := []
+	for r in list:
+		if r is Dictionary:
+			fresh.append(r)
+	if fresh.is_empty():
+		return
+	records.append_array(fresh)
+	if records.size() > RECORDS_KEPT:
+		records = records.slice(records.size() - RECORDS_KEPT)
+	var head := int(fresh[-1].get("seq", 0))
+	var ledger: Dictionary = state.get("ledger", {})
+	if head > int(ledger.get("head", 0)):
+		ledger = ledger.duplicate()
+		ledger["head"] = head
+		state["ledger"] = ledger
+		_got["ledger"] = clock
+	records_added.emit(fresh)
+	changed.emit()
+
+
+## Nothing reads the teams: every live one withers, at one time for the
+## whole outage, so the first good read back knows which to revive in place.
+func _lose_teams() -> void:
+	for id in apps:
+		var team: Team = apps[id]
+		if team.alive:
+			if _lost_at < 0.0:
+				_lost_at = clock
+			team.alive = false
+			team.gone = _lost_at
+			team.active = false
+			team.cpu = 0.0
+	_name_source(false)
+
+
+func _name_source(service_up: bool) -> void:
+	var named := "none"
+	if service_up and _source != null:
+		named = "scripted" if _source.is_synthetic() else "rally"
+	if named != source_name:
+		source_name = named
+		source_changed.emit(source_name)
+
+
+func _set_up(src: String) -> void:
+	_up[src] = {"up": true}
+
+
+func _set_down(src: String, why: String) -> void:
+	var was: Dictionary = _up.get(src, {})
+	var since := clock if was.get("up", true) or not was.has("since") else float(was["since"])
+	_up[src] = {"up": false, "reason": why, "since": since}
