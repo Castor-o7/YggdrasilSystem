@@ -1,0 +1,117 @@
+# YGG-0 — The rally bridge: roadmap DRAFT (for Josh's clearance)
+
+Drafted 2026-12-15 by the watchman (lucid-stag) from the four lane notes in this folder:
+01-data-feed (soaring-oasis), 02-tree (rugged-gull), 03-instruments (jade-blenny) and
+04-journey (chipper-chipmunk). Mockup: https://claude.ai/artifact/Xy7mvK7fgkp4Nz7TimaZ4T.
+
+**Goal.** The rally is the journey the ship Yggdrasil makes. While a rally runs, the cockpit
+shows at a glance whether every team is working, whether anything is waiting on the operator,
+and whether the machine is healthy. The agents' terminals keep the clear middle. Everything is
+read-only: the cockpit never writes to Rally or Marshal.
+
+**Rules carried from SPEC and NERViewer.** It is beautiful at idle. It keeps one register, with
+gold only for what is live. The art layer never touches the network. Anything held or waiting
+says so on screen, with its reason, in a few words. Idle cost gets benched before and after.
+
+## Milestones (story IDs are reserved by the teams once this is cleared; none are assigned here)
+
+### M1 — Foundation: data without visuals (lands first; everything else builds on its contract)
+- **Tree source seam:** `tree.gd` reads an injected source instead of `Workspace` in its 9 places
+  (tree.gd:127-336), with no change in behaviour. *(02)*
+- **Rally autoload and records contract:** one story covering 01's "Rally autoload" and 02's
+  "Rally records contract". It gives App-shaped team records, `source_name` rally/none/scripted,
+  last-known values with ages, and `failed`/`stalled`. *(01, 02)*
+- **Synthetic rally source:** scripted calm, caution, service-down and Marshal-down scenarios,
+  after NERViewer's SyntheticStatSource. M2-M5 are built against it before live data exists. *(01)*
+- **yggrally helper:** read-only, through the CLI client's `/v1/*` with its own pairing. It
+  probes `/v1/export?after=head` every 10 s and reads full state on change or every 30 s; it
+  reads the roster every 30 s. Each source reports up/down with a reason, it exits when
+  orphaned, and it has a `--once` smoke test. It never uses the viewer's `/api/status` or
+  `/api/tick`. This also covers 03's "Rally feed". *(01, 03)*
+- **Events and backlog:** rally opened/closed, landed, need set/cleared (from the operator
+  inbox crossing 0), and `--after N` on respawn. A reconnect backlog arrives as ONE coalesced
+  line. *(01, 04)*
+
+### M2 — The tree in rally mode
+- **Rally mode toggle:** the R key, a `--rally` flag, the key-card line, and the swap on the T
+  stow fade. One tree, two sources. *(02, 04)*
+- **Rally tree semantics:** claim → bud, running job → sap and heat (not CPU), stall → dim,
+  parked → ghost. *(02)*
+- **Session-keyed twigs:** a session that `--succeeds` regrows in its predecessor's place. *(02)*
+- **Rally labels:** MARSHAL at the root, and a two-line label of team, claim and elapsed time. *(02)*
+
+### M3 — Instruments
+- **Watchman sigil:** an arc per submission waiting (gold once read), the team-check sweep on
+  the outer ring, a centre count and up to three lines. Rabbits and a reason when Rally is
+  unreachable. *(03)*
+- **Lamps in the helper:** a `--lamps` line covering rally, marshal, digest and ci-local, plus
+  `/tmp` and `/` gauges. Linux first. *(03)*
+- **Lamplighter sigil:** four lamps, two gauges and "n / 4 LIT", with the dark lamp's reason
+  shown. *(03)*
+- **Ledger rail:** record ticks, verify ticks, the roadmap bracket and %, and the last-records
+  line. It is redrawn only when the head moves. *(03)*
+- **Garage slots** for the two new blocks (left:1, right:1, persisted). *(03)*
+
+### M4 — The register (calm, caution, critical)
+- **Register autoload:** priorities, a 2 s hold and a "+n" queue. It refuses any proposal that
+  has no reason. *(03)*
+- **`caution` palette key** in both the cockpit and NERViewer, so a palette swap stays one
+  family. *(03)*
+- **Caution band and critical mood:** a band with one hairline on the instrument at fault, the
+  tree only dimming, and critical turning the frame toward alarm (NERViewer palette.gd:138). *(03)*
+- **Failure rendering:** rabbits, the ghost register and dated last-known values. *(01)*
+
+### M5 — The journey
+- **Voyage takes requests:** reserved movements through `_waiting` (voyage.gd:178), never
+  `drive.shift` directly. In rally mode, gate, warp and the port call are reserved for rally
+  events. *(04)*
+- **Event queue and limits:** coalescing, a warp cooldown, a minimum gap between movements,
+  and a backlog that collapses to one movement. *(04)*
+- **Event → movement map:** open → gate, landing → warp, need → squall then hold ether,
+  cleared → next leg, close → arrival and berth. *(04)*
+- **Helm sharing:** a gear key mutes the bridge, backtick resumes with at most one catch-up. *(04)*
+- **Headless rally sim, plus idle-cost benches** of rally mode against plain Voyage, recorded in
+  SPEC "Cost at idle". *(02, 04)*
+- **Doc drift:** the gear numbers in the headers of gate.gd:2 and ether.gd:2. *(04)*
+
+### Not in YGG
+- `marshal-shim roster --watch` (push instead of a 30 s spawn) belongs on Marshal's roadmap. *(01)*
+
+## Lanes once cleared (four teams in parallel, all against the synthetic source until M1's helper lands)
+| Team | First | Then |
+|---|---|---|
+| soaring-oasis | M1 contract and synthetic source (lands first) | yggrally helper, events and backlog |
+| rugged-gull | M1 tree source seam | M2 |
+| jade-blenny | M4 register and caution key | M3 |
+| chipper-chipmunk | M5 Voyage requests and queue | M5 map, helm sharing, sim, bench |
+
+## Decisions for Josh (the watchman's recommendation is in bold; "accept all" is fine)
+1. **Colours:** **amber only in the band plus one hairline on the instrument at fault; the tree only
+   dims; critical shifts the whole frame toward alarm; a new `caution` key in both palettes.**
+   This replaces the orange branch in the mockup. *(02 Q1, 03 Q5, Q6)*
+2. **Gold on the rail:** **past verifies are drawn in `cool`; only the newest landing is gold until
+   the next one** (SPEC: gold is for what's live). *(03 Q4)*
+3. **A stalled team's bud:** **stays (the claim is live) but stops breathing.** *(02 Q2)*
+4. **Watchman and lamplighter:** **instruments only, not branches.** *(02 Q5)*
+5. **Turning it on:** **R key or `--rally`, persisted like zen; not automatic.** *(02 Q3, 04 Q3)*
+6. **Drive pace in rally mode:** **running jobs set it, not CPU.** *(02 Q4)*
+7. **Operator needed:** **one squall, then hold ether until it's cleared; the banner is the lasting
+   signal.** *(04 Q1)*
+8. **Warps:** **every landing on main, coalesced and with a cooldown.** The alternative is only
+   landings that close a roadmap item, which is rarer and means more. *(04 Q5)*
+9. **After the close:** **berthed until the next rally opens.** *(04 Q4)*
+10. **Gear keys:** **mute the bridge until backtick.** *(04 Q2)*
+11. **Parked teams:** **can return and revive on the same branch; ghosts fade when the rally ends.** *(02 Q6)*
+12. **Records ticker:** **claim, submit, verify, send-back and merge, shown by story ID only; note
+    text never appears** (it is untrusted). *(01 Q5)*
+13. **Stall window:** **20 min** (the watchman's team-check rule). **The cockpit runs
+    `rally stalls --quiet-after 20m` itself, read-only**, which gives the sweep its source. *(01 Q2, 03 Q1)*
+14. **Credential:** **its own read-only pairing** (revocable, named in logs). That is an operator
+    step for you. *(01 Q1, 03 Q3)*
+15. **The Mac:** **Murph first. The Mac shows rally state only; Marshal gets no LAN bind (it has
+    no auth); the lamps are Linux-only.** *(01 Q3, 03 Q7)*
+16. **Lamplighter data:** **the helper's `--lamps` reads systemd and probes directly**, so the
+    lamplighter publishes nothing new. *(01 Q4)*
+17. **The digest:** **becomes a systemd user unit** that you install (agents can't write units). It
+    has been dead since 11-29. *(03 Q2)*
+18. **Doc drift:** **fixed in M5.** *(04 Q6)*
