@@ -94,6 +94,9 @@ func _calm() -> void:
 	for s in ["service", "rally", "ledger", "roadmaps", "waiting", "inbox", "stalls", "teams", "marshal", "lamplighter"]:
 		_check(Rally.up(s) and Rally.age(s) < 1.0 and Rally.reason(s) == "", "calm: %s up and fresh" % s)
 	_check(Rally.age("nonsense") == INF and not Rally.up("nonsense"), "calm: an unknown section is down and never read")
+	var lamp: Dictionary = Rally.state.get("lamplighter", {})
+	_check(lamp.get("daemons", []).size() == 7 and int(lamp.get("lit", 0)) == 7 and lamp.has("disk") and lamp.has("reporter"),
+		"calm: the lamplighter's report has the YGG-16 shape, all 7 lit")
 	var actives := Rally.alive_apps().filter(func(a) -> bool: return a.active)
 	_check(actives.size() == 1, "calm: exactly one active team")
 
@@ -137,6 +140,9 @@ func _service_down() -> void:
 	_check(not Rally.up("service") and not Rally.up("waiting") and Rally.reason("waiting") != "",
 		"service_down: service sections down, with a reason")
 	_check(Rally.up("marshal") and Rally.up("lamplighter"), "service_down: Marshal and the lamplighter still read")
+	var lamp_down: Dictionary = Rally.state.get("lamplighter", {})
+	_check(int(lamp_down.get("lit", 0)) == 6 and lamp_down["daemons"][0].get("reason", "") == "rally is inactive/dead",
+		"service_down: the lamplighter sees rally's lamp out, with why")
 	_check(Rally.state.has("waiting") and int(Rally.state["waiting"]["count"]) == 2 and Rally.age("waiting") < INF,
 		"service_down: the waiting list's last known value is kept, dated")
 	var gone_at := -1.0

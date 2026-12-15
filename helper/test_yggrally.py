@@ -397,19 +397,110 @@ class WindowTests(Fixture):
 
 
 class LamplighterTests(Fixture):
+	def report(self, **over):
+		d = {"at": NOW, "interval": 60, "on_watch": "sparkling-pronghorn", "reporter": {"sha256": "abc"},
+			"units": [{"name": "rally", "unit": "rally.service", "scope": "system", "up": True, "state": "active/running"},
+				{"name": "ci-local", "unit": "ci-local.service", "scope": "user", "up": False,
+					"state": "failed/failed", "reason": "ci-local.service is failed/failed (exit-code)"}],
+			"digest": {"up": True, "pid": 1}, "viewer": {"up": True, "address": "127.0.0.1:7300"},
+			"tmp": {"used": 4, "total": 16}, "root": {"used": 1, "total": 2}}
+		d.update(over)
+		return d
+
 	def test_report_passes_through_and_goes_stale(self):
 		path = os.path.join(self.tmp, "lamp.json")
 		f = yggrally.Feed(dict(yggrally.parse_args([]), lamplighter=path))
 		self.assertEqual(f._lamplighter()["reason"], "no lamplighter report at %s" % path)
-		_write(path, {"read_at_ms": NOW, "interval": 60, "daemons": [{"name": "rally", "up": True}]})
+		_write(path, self.report())
 		d = f._lamplighter()
 		self.assertTrue(d["up"])
-		self.assertEqual(d["daemons"][0]["name"], "rally")
-		_write(path, {"read_at_ms": NOW - 600000, "interval": 60})
+		self.assertEqual((d["read_at_ms"], d["interval"], d["on_watch"]), (NOW, 60.0, "sparkling-pronghorn"))
+		self.assertEqual([l["name"] for l in d["daemons"]], ["rally", "ci-local", "digest", "viewer"])
+		self.assertEqual(d["daemons"][1], {"name": "ci-local", "up": False,
+			"reason": "ci-local.service is failed/failed (exit-code)"})
+		self.assertEqual(d["lit"], 3)
+		self.assertEqual(d["tmp"], {"used": 4, "total": 16, "used_frac": 0.25})
+		self.assertEqual(d["disk"]["used_frac"], 0.5)
+		_write(path, self.report(at=NOW - 600000))
 		d = f._lamplighter()
 		self.assertFalse(d["up"])
 		self.assertEqual(d["reason"], "the lamplighter's report is 10 min old")
-		self.assertIsNone(yggrally.Feed(yggrally.parse_args([]))._lamplighter(), "not asked, not reported")
+		_write(path, self.report(at=NOW - 170000))
+		self.assertTrue(f._lamplighter()["up"], "under three intervals is fresh")
+		_write(path, "[1, 2]")
+		self.assertEqual(f._lamplighter()["reason"], "the lamplighter's report can't be read")
+
+	def test_default_path(self):
+		path = os.path.join(self.tmp, "health.json")
+		old, yggrally.LAMPLIGHTER = yggrally.LAMPLIGHTER, path
+		self.addCleanup(setattr, yggrally, "LAMPLIGHTER", old)
+		f = yggrally.Feed(yggrally.parse_args([]))
+		self.assertEqual(f._lamplighter()["reason"], "no lamplighter report at %s" % path)
+		_write(path, self.report())
+		self.assertTrue(f._lamplighter()["up"], "read without --lamplighter")
+
+
+class ReporterTests(Fixture):
+	def setUp(self):
+		super().setUp()
+		import lamplighter_health
+		self.lh = lamplighter_health
+
+	def fake_systemctl(self, body):
+		d = os.path.join(self.tmp, "bin")
+		os.makedirs(d, exist_ok=True)
+		p = os.path.join(d, "systemctl")
+		with open(p, "w") as f:
+			f.write("#!/bin/sh\n" + body + "\n")
+		os.chmod(p, 0o755)
+		old = os.environ["PATH"]
+		os.environ["PATH"] = d + os.pathsep + old
+		self.addCleanup(os.environ.__setitem__, "PATH", old)
+
+	def test_units_up_down_missing(self):
+		self.fake_systemctl("""case "$*" in
+*good*) printf 'LoadState=loaded\\nActiveState=active\\nSubState=running\\nResult=success\\nActiveEnterTimestamp=@1700000000\\n';;
+*bad*) printf 'LoadState=loaded\\nActiveState=failed\\nSubState=failed\\nResult=exit-code\\nActiveEnterTimestamp=\\n';;
+*) printf 'LoadState=not-found\\nActiveState=inactive\\n';;
+esac""")
+		up = self.lh.unit("g", "good.service", "user")
+		self.assertEqual(up, {"name": "g", "unit": "good.service", "scope": "user", "up": True,
+			"state": "active/running", "since_ms": 1700000000000})
+		bad = self.lh.unit("b", "bad.service", "system")
+		self.assertFalse(bad["up"])
+		self.assertEqual(bad["reason"], "bad.service is failed/failed (exit-code)")
+		gone = self.lh.unit("n", "none.service", "user")
+		self.assertEqual((gone["up"], gone["state"]), (False, "not-found"), "reported, not dropped")
+
+	def test_digest_and_viewer(self):
+		pidfile = os.path.join(self.tmp, "digest.pid")
+		self.assertEqual(self.lh.digest(pidfile)["reason"], "no digest pidfile")
+		_write(pidfile, {"pid": os.getpid()})
+		self.assertEqual(self.lh.digest(pidfile), {"up": True, "pid": os.getpid()})
+		_write(pidfile, {"pid": 2 ** 22 + 7})
+		self.assertFalse(self.lh.digest(pidfile)["up"])
+		s = socket.socket()
+		s.bind(("127.0.0.1", 0)); s.listen(1)
+		port = s.getsockname()[1]
+		self.assertTrue(self.lh.viewer(("127.0.0.1", port))["up"])
+		s.close()
+		self.assertFalse(self.lh.viewer(("127.0.0.1", port))["up"])
+
+	def test_once_writes_atomically_and_yggrally_reads_it(self):
+		self.fake_systemctl("printf 'LoadState=loaded\\nActiveState=active\\nSubState=running\\n'")
+		out = os.path.join(self.tmp, "state", "health.json")
+		self.assertEqual(self.lh.main(["--once", "--out", out, "--on-watch", "lamp", "--every", "45"]), 0)
+		self.assertEqual(os.listdir(os.path.dirname(out)), ["health.json"], "no temporary left behind")
+		with open(out) as f:
+			d = json.load(f)
+		self.assertEqual((d["on_watch"], d["interval"]), ("lamp", 45.0))
+		self.assertIn("sha256", d["reporter"])
+		self.assertEqual([u["name"] for u in d["units"]], [u[0] for u in self.lh.UNITS])
+		f = yggrally.Feed(dict(yggrally.parse_args([]), lamplighter=out))
+		lamp = f._lamplighter()
+		self.assertTrue(lamp["up"])
+		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 2)
+		self.assertEqual(self.lh.main(["--bogus"]), 2)
 
 
 class ProcessTests(Fixture):

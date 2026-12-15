@@ -224,11 +224,18 @@ func state_at(t: float) -> Dictionary:
 		d["marshal"] = {"up": true, "sessions": 7, "read_at_ms": _ms(t)}
 	else:
 		d["marshal"] = {"up": false, "reason": "couldn't reach the daemon at ws://localhost:6155 within 10s", "since_ms": _ms(FAULT_AT)}
-	d["lamplighter"] = {"up": true, "read_at_ms": _ms(t), "on_watch": "cobalt-bream",
-		"daemons": [
-			{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _marshal_up(t)},
-			{"name": "digest", "up": true}, {"name": "ci-local", "up": true}],
-		"tmp": {"used": 4.1e9, "total": 16e9}, "disk": {"used_frac": 0.52}}
+	var lamps := [
+		{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _marshal_up(t)},
+		{"name": "marshal-postgres", "up": true}, {"name": "ci-local", "up": true},
+		{"name": "nerviewer", "up": true}, {"name": "digest", "up": true}, {"name": "viewer", "up": true}]
+	for l in lamps:
+		if not l["up"]:
+			l["reason"] = "%s is inactive/dead" % l["name"]
+	d["lamplighter"] = {"up": true, "read_at_ms": _ms(t), "interval": 60.0, "on_watch": "sparkling-pronghorn",
+		"reporter": {"sha256": "synthetic"}, "daemons": lamps,
+		"lit": lamps.filter(func(l): return l["up"]).size(),
+		"tmp": {"used": 4.1e9, "total": 16e9, "used_frac": 0.2563},
+		"disk": {"used": 1.05e12, "total": 2.0e12, "used_frac": 0.525}}
 	return d
 
 

@@ -484,16 +484,37 @@ text.
                "last_record_ms", "running", "resting", "stall", "succeeds"?,
                "session"?:{"count", "working", "wake", "activity", "names"}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms"},
-     "lamplighter":{"up", "read_at_ms", "on_watch", "daemons":[{"name", "up"}],
-                    "tmp":{"used", "total"}, "disk":{"used_frac"}}}
+     "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
+                    "daemons":[{"name", "up", "reason"?}], "lit",
+                    "tmp":{"used", "total", "used_frac"}, "disk":{"used", "total", "used_frac"}}}
     {"kind":"records", "after":N, "records":[{"seq", "at_ms", "change", "story", "team", "commit"?}]}
     {"kind":"events", "events":[{"kind":"rally_opened"|"rally_closed"|"landed"|"need_set"|"need_cleared", "seq", ...}]}
     {"kind":"events", "backlog":true, "from", "to", "counts":{"landed", "rally_opened", "rally_closed"},
      "latest":{"landed":{"story", "commit"}}, "need":{"was", "now"}, "truncated"?:true}
 
 A team's `session` is missing while Marshal is down. Its `story` and
-claim are missing while it holds no claim. `lamplighter` follows the
-lamplighter's report, whose shape is still to be agreed with that lane.
+claim are missing while it holds no claim.
+
+**The lamplighter's report** (YGG-16, agreed with sparkling-pronghorn).
+The lamplighter runs `helper/lamplighter_health.py --every 60 --on-watch
+<name>`, from a commit of main it has read. It is a plain process for now:
+no unit gets installed without Josh. Every interval it writes
+~/.local/state/lamplighter/health.json atomically. It is read-only and
+rootless. It covers:
+- the units a rally needs: rally.service (system), and marshal-daemon,
+  marshal-postgres, ci-local and the docked NERViewer (user). A unit
+  that can't be read is reported down with its state, never left out;
+- the digest, by its pidfile;
+- the rally viewer, by a TCP connect to 127.0.0.1:7300 (its 401 before
+  sign-in still counts as up);
+- /tmp and / usage;
+- `reporter`, the script's own commit and hash, so a stale reporter shows.
+
+yggrally reads that file (or `--lamplighter FILE`) into the state line's
+`lamplighter` section: one daemon per unit, then digest and viewer, with
+`lit` counting those up. A report older than three of its own intervals
+is `up: false`, "the lamplighter's report is N min old". A lamplighter
+gone quiet is a stall in its own right, so the disc says so.
 
 **Events and the backlog** (YGG-13):
 - `rally_opened` and `rally_closed` come from `open_rally` and

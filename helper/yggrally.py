@@ -20,7 +20,9 @@
 #     itself (RAL-199) without printing it, so the feed says Marshal is
 #     down, with that reason, until one does. Marshal only: Muster is retired;
 #   - `rally stalls`, read-only, for the stall rows;
-#   - with --lamplighter FILE, the lamplighter's own report, passed through.
+#   - the lamplighter's own health report (helper/lamplighter_health.py),
+#     ~/.local/state/lamplighter/health.json unless --lamplighter names
+#     another, passed through; stale past three of its intervals is down.
 #
 # Cadence: /v1/export?after=<head> every --probe seconds (cheap and
 # incremental); new records go out at once as a "records" line and bring the
@@ -65,6 +67,7 @@ REQUEST_DEADLINE = 30.0    # a whole request
 MAX_REPLY = 16 * 1024 * 1024
 EXPORT_PAGES = 5           # pages of 200 records read in one probe at most
 SEED_RECORDS = 600         # records read at start, for each team's last record
+LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
 STALL_WINDOW_MS = 30 * 60 * 1000   # until GAPS_NEEDED gaps exist
 STALL_WINDOW_MIN = 15 * 60 * 1000
 STALL_WINDOW_MAX = 60 * 60 * 1000
@@ -562,27 +565,49 @@ class Feed:
 		return out
 
 	def _lamplighter(self):
-		path = self.opts.get("lamplighter")
-		if not path:
-			return None
+		"""The lamplighter's report (helper/lamplighter_health.py, YGG-16), as
+		the state line's `lamplighter` section. A report older than three of
+		its own intervals is down: the lamplighter has gone quiet."""
+		path = self.opts.get("lamplighter") or LAMPLIGHTER
 		try:
 			with open(path) as f:
 				d = json.load(f)
 		except FileNotFoundError:
 			return {"up": False, "reason": "no lamplighter report at %s" % path}
-		except ValueError:
+		except (OSError, ValueError):
 			return {"up": False, "reason": "the lamplighter's report can't be read"}
 		if not isinstance(d, dict):
 			return {"up": False, "reason": "the lamplighter's report can't be read"}
 		every = float(d.get("interval", 60))
-		age = (now_ms() - int(d.get("read_at_ms", 0))) / 1000.0
-		d = dict(d)
+		at = int(d.get("at", 0))
+		out = {"up": True, "read_at_ms": at, "interval": every, "on_watch": str(d.get("on_watch", "")),
+			"reporter": d.get("reporter", {})}
+		lamps = []
+		for u in d.get("units", []):
+			if isinstance(u, dict):
+				lamps.append(self._lamp(u.get("name", u.get("unit", "")), u))
+		for name in ("digest", "viewer"):
+			if isinstance(d.get(name), dict):
+				lamps.append(self._lamp(name, d[name]))
+		out["daemons"] = lamps
+		out["lit"] = sum(1 for l in lamps if l["up"])
+		for name, key in (("tmp", "tmp"), ("root", "disk")):
+			u = d.get(name)
+			if isinstance(u, dict) and int(u.get("total", 0)) > 0:
+				out[key] = {"used": int(u["used"]), "total": int(u["total"]),
+					"used_frac": round(int(u["used"]) / int(u["total"]), 4)}
+		age = (now_ms() - at) / 1000.0
 		if age > 3 * every:
-			d["up"] = False
-			d["reason"] = "the lamplighter's report is %d min old" % int(age // 60)
-		else:
-			d.setdefault("up", True)
-		return d
+			out["up"] = False
+			out["reason"] = "the lamplighter's report is %d min old" % int(age // 60)
+		return out
+
+	@staticmethod
+	def _lamp(name, u):
+		lamp = {"name": str(name), "up": bool(u.get("up", False))}
+		if not lamp["up"] and u.get("reason"):
+			lamp["reason"] = str(u["reason"])
+		return lamp
 
 
 # --- Main --------------------------------------------------------------------
