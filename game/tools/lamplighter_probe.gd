@@ -1,0 +1,137 @@
+extends Node
+## The lamplighter's instrument (YGG-25) on the synthetic rally and on lines
+## fed by hand: what it shows and what it proposes to the Register, and
+## photographed when run windowed (screenshots/lamplighter/):
+##   godot --path game res://tools/lamplighter_probe.tscn
+## Headless it checks and skips the shots. Exits 1 on any failure.
+
+var _fails := 0
+var _dir := ""
+var _headless := false
+var _src: SyntheticRallySource
+
+
+func _ready() -> void:
+	OS.low_processor_usage_mode = false
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	main.persist = false
+	add_child(main)
+	await _frames(10)
+	_headless = DisplayServer.get_name() == "headless"
+	_dir = ProjectSettings.globalize_path("res://../screenshots/lamplighter")
+	if not _headless:
+		DirAccess.make_dir_recursive_absolute(_dir)
+	var hull: Node = main.get_node("Hull")
+	var b: SigilBlock = null
+	for c in hull.get_children():
+		if c is SigilBlock and c.title == "lamplighter":
+			b = c
+	_check(b != null, "the lamplighter is docked")
+	if b == null:
+		get_tree().quit(1)
+		return
+	var dial = b.get_node("Dial")
+	_check(b in hull.stowed and not b.visible, "no rally: stowed")
+	_check(hull.arrangement().get("lamplighter") == "right:1", "its slot is right:1, under NERViewer")
+
+	_src = Rally.use_synthetic("calm")
+	_src.seek(10.0)
+	await _seconds(1.0)
+	_check(not (b in hull.stowed) and b.visible, "calm: out of the stow, with the watchman")
+	_check(dial.lamps().size() == 7 and dial.dark().is_empty(), "calm: 7 lamps, all lit")
+	_check(_keys().is_empty() and not b.failing, "calm: nothing proposed, no rabbits")
+	var calm_lines: Array = dial.lines(true).map(func(l): return l[0])
+	_check(calm_lines == ["/TMP 4.1 / 16 GB · DISK 53%", "ON WATCH SPARKLING-PRONGHORN"], "calm: the gauges and who's on watch (%s)" % [calm_lines])
+	await _shot("calm")
+
+	# A dark lamp, and rally's own: only ci-local is the lamplighter's to raise.
+	_feed({"ci-local": "ci-local.service is failed/failed (exit-code)", "rally": "rally.service is inactive/dead"}, 0.40, 0.5)
+	await _frames(4)
+	var keys := _keys()
+	_check(keys.has("lamp:ci-local") and not keys.has("lamp:rally"), "a dark ci-local is proposed; rally is the watchman's (%s)" % [keys.keys()])
+	_check(keys.get("lamp:ci-local", [0, "", ""])[2] == "ci-local.service is failed/failed (exit-code)", "with its reason")
+	_check(Register.level() == Register.CAUTION and b.fault == Register.CAUTION, "caution, the lamplighter's frame at fault")
+	var dark_lines: Array = dial.lines(true).map(func(l): return l[0])
+	_check(dark_lines.size() == 3 and dark_lines[0] == "RALLY · INACTIVE/DEAD" and dark_lines[1] == "CI-LOCAL · FAILED/FAILED (EXIT-CODE)" and dark_lines[2].begins_with("ON WATCH"),
+		"the dark lamps under the disc, who's on watch kept (%s)" % [dark_lines])
+	await _shot("dark_lamp")
+
+	# /tmp filling, then full; the disk filling.
+	_feed({}, 0.75, 0.5)
+	await _frames(4)
+	_check(_keys().get("lamp:tmp", [0])[0] == Register.CAUTION, "/tmp at 75%: caution")
+	_feed({}, 0.93, 0.95)
+	await _frames(4)
+	keys = _keys()
+	_check(keys.get("lamp:tmp", [0])[0] == Register.CRITICAL and keys.has("lamp:disk"), "/tmp at 93%: critical; the disk at 95%: caution")
+	_check(Register.level() == Register.CRITICAL, "the register is critical")
+	await _shot("full")
+	_feed({}, 0.2, 0.5)
+	await _frames(4)
+	_check(_keys().is_empty(), "all clear again: every proposal withdrawn")
+
+	# The report goes stale: past two intervals it fails, with rabbits.
+	Rally.ingest({"kind": "state", "interval": 2.0, "service": {"up": true},
+		"lamplighter": {"up": false, "reason": "the lamplighter's report is 4 min old"}})
+	Rally.interval = 0.01
+	await _frames(4)
+	_check(Rally.failing("lamplighter") and b.failing, "a stale report: failing, rabbits")
+	_check(_keys().has("lamp:quiet"), "the lamplighter quiet is proposed")
+	var stale: Array = dial.lines(false).map(func(l): return l[0])
+	_check(stale[0] == "THE LAMPLIGHTER'S REPORT IS 4 MIN OLD" and stale[1].begins_with("AS OF "), "why, then as of (%s)" % [stale])
+	_check(dial.lamps().size() == 7, "its last lamps are kept, in the ghost register")
+	await _shot("stale")
+
+	Rally.stop()
+	await _frames(4)
+	_check(_keys().is_empty(), "stopped: every proposal withdrawn")
+	_check(b in hull.stowed, "stopped: stowed")
+	print("lamplighter_probe: %s (%d failed)" % ["PASS" if _fails == 0 else "FAIL", _fails])
+	get_tree().quit(1 if _fails else 0)
+
+
+## A state line with the lamps given as {name: reason} dark, the rest lit.
+func _feed(dark: Dictionary, tmp: float, disk: float) -> void:
+	_src.set_process(false)
+	var d: Dictionary = _src.state_at(_src.now())
+	var lamps: Array = []
+	for l in d["lamplighter"]["daemons"]:
+		var lamp := {"name": l["name"], "up": not dark.has(l["name"])}
+		if dark.has(l["name"]):
+			lamp["reason"] = dark[l["name"]]
+		lamps.append(lamp)
+	d["lamplighter"]["daemons"] = lamps
+	d["lamplighter"]["tmp"] = {"used": tmp * 16e9, "total": 16e9, "used_frac": tmp}
+	d["lamplighter"]["disk"] = {"used": disk * 2e12, "total": 2e12, "used_frac": disk}
+	Rally.ingest(d)
+
+
+func _keys() -> Dictionary:
+	for n in get_tree().root.find_children("Dial", "Node2D", true, false):
+		if n.get_script() == preload("res://scenes/blocks/lamplighter.gd"):
+			return n._proposed
+	return {}
+
+
+func _check(ok: bool, what: String) -> void:
+	print("  %s %s" % ["ok  " if ok else "FAIL", what])
+	if not ok:
+		_fails += 1
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _seconds(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func _shot(name: String) -> void:
+	await _frames(6)
+	if _headless:
+		return
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [_dir, name])
+	print("  wrote %s.png" % name)

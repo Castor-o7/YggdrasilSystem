@@ -45,6 +45,7 @@ const DESIGN := Vector2i(1440, 900)
 const BLOCK := preload("res://scenes/hull/sigil_block.tscn")
 const CLOCK := preload("res://scenes/blocks/clock.tscn")
 const WATCHMAN := preload("res://scenes/blocks/watchman.gd")
+const LAMPLIGHTER := preload("res://scenes/blocks/lamplighter.gd")
 const NERVIEWER_DOCK := preload("res://scenes/hull/nerviewer_dock.gd")
 const KEY_CARD := preload("res://scenes/hull/key_card.gd")
 const Paths := preload("res://scripts/paths.gd")
@@ -89,6 +90,9 @@ var _chrono: SigilBlock
 ## The rally's instruments (YGG-7): shown while Rally has a source (the
 ## rally mode, M2), stowed otherwise; their slots are kept either way.
 var _watchman: SigilBlock
+var _lamplighter: SigilBlock
+## The rally's instruments: out while a source runs, stowed otherwise.
+var _rally_blocks: Array[SigilBlock] = []
 var _rally_alpha := 0.0
 var _key_card: Node2D
 ## Zen's record (scripts/zen.gd): what the desk had before zen, so zen
@@ -206,19 +210,9 @@ func _dock_blocks() -> void:
 	hull.dock(nerv, "right", 0)
 	_place_from_prefs(nerv, "right", 0)
 	# The watchman: under the chrono, its queue on the arcs ring.
-	_watchman = BLOCK.instantiate()
-	_watchman.title = "watchman"
-	_watchman.seed = 11
-	_watchman.size = Vector2(200, 200)
-	_watchman.quiet_arcs = true
-	var dial := WATCHMAN.new()
-	dial.name = "Dial"
-	dial.block = _watchman
-	_watchman.add_child(dial)
-	hull.dock(_watchman, "left", 1)
-	_place_from_prefs(_watchman, "left", 1)
-	_watchman.visible = false
-	hull.stowed.append(_watchman)
+	_watchman = _dock_rally_block("watchman", 11, WATCHMAN.new(), "left", 1)
+	# The lamplighter: under NERViewer, its lamps on the outer ring (YGG-25).
+	_lamplighter = _dock_rally_block("lamplighter", 13, LAMPLIGHTER.new(), "right", 1)
 	Rally.changed.connect(_on_rally_source)
 	hull.arranged.connect(_save_prefs)
 	if not persist:
@@ -642,15 +636,39 @@ func _swap_tree(dt: float) -> void:
 
 ## The chrono alone: it fades like the HUD, keeps its slot, and gives its
 ## disc back to the desktop while it is away.
+## One of the rally's instruments: a quiet-arcs sigil with `dial` drawn in
+## it, docked at side:slot (or where the prefs put it), stowed until a
+## rally source runs.
+func _dock_rally_block(title: String, seed_: int, dial: Node2D, side: String, slot: int) -> SigilBlock:
+	var b: SigilBlock = BLOCK.instantiate()
+	b.title = title
+	b.seed = seed_
+	b.size = Vector2(200, 200)
+	b.quiet_arcs = true
+	dial.name = "Dial"
+	dial.set("block", b)
+	b.add_child(dial)
+	hull.dock(b, side, slot)
+	_place_from_prefs(b, side, slot)
+	b.visible = false
+	hull.stowed.append(b)
+	_rally_blocks.append(b)
+	return b
+
+
 ## The rally's instruments come out while a source runs, and go when it stops.
 func _on_rally_source() -> void:
 	var on := Rally.source() != null
-	if _watchman == null or (_watchman in hull.stowed) != on:
-		return
-	hull.stowed.erase(_watchman)
-	if not on:
-		hull.stowed.append(_watchman)
-	_update_passthrough()
+	var moved := false
+	for b in _rally_blocks:
+		if (b in hull.stowed) != on:
+			continue
+		hull.stowed.erase(b)
+		if not on:
+			hull.stowed.append(b)
+		moved = true
+	if moved:
+		_update_passthrough()
 
 
 func set_chrono(on: bool) -> void:
@@ -843,10 +861,11 @@ func _process(dt: float) -> void:
 		_chrono_alpha = move_toward(_chrono_alpha, 1.0 if chrono_shown else 0.0, dt / STOW)
 		_chrono.modulate.a = _chrono_alpha
 		_chrono.visible = _chrono_alpha > 0.0
-	if _watchman:
+	if not _rally_blocks.is_empty():
 		_rally_alpha = move_toward(_rally_alpha, 1.0 if Rally.source() != null else 0.0, dt / STOW)
-		_watchman.modulate.a = _rally_alpha
-		_watchman.visible = _rally_alpha > 0.0
+		for b in _rally_blocks:
+			b.modulate.a = _rally_alpha
+			b.visible = _rally_alpha > 0.0
 	# The usable screen changes when the menu bar hides or the display
 	# changes; over the desktop, keep covering all of it.
 	_screen_timer -= dt

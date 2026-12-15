@@ -72,7 +72,8 @@ func _ready() -> void:
 func _keys() -> Dictionary:
 	var dial = null
 	for n in get_tree().root.find_children("Dial", "Node2D", true, false):
-		dial = n
+		if n.get_script() == preload("res://scenes/blocks/watchman.gd"):   # not the lamplighter's
+			dial = n
 	return dial._proposed if dial != null else {}
 
 
