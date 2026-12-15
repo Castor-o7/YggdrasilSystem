@@ -30,6 +30,7 @@ func _ready() -> void:
 	_marshal_down()
 	_voyage()
 	_restart()
+	_helper_dies()
 	await _watchdog()
 	_failure()
 
@@ -168,6 +169,33 @@ func _service_down() -> void:
 			"service_down: the backlog counts the one missed landing, records 3421-3424 after 3420")
 	_check(_kinds().is_empty(), "service_down: missed landings come only in the backlog")
 	_check(_records.size() == seen_before + 4, "service_down: the missed records reach the ticker")
+
+
+## YGG-24: the helper itself dies, says so once, and then says nothing.
+func _helper_dies() -> void:
+	var src := _play("helper_dies")
+	_failures.clear()
+	_run_to(src, 10.0)
+	_check(Rally.source_name == "scripted" and _failures.is_empty(), "helper_dies: well until FAULT_AT")
+	var lines := [0]
+	var count := func(_d: Dictionary) -> void: lines[0] += 1
+	src.line.connect(count)
+	_run_to(src, 16.0)
+	_check(_failures == [SyntheticRallySource.DIED], "helper_dies: failed once, as the helper says it (%s)" % [_failures])
+	_check(Rally.source_name == "none" and Rally.alive_apps().is_empty() and Rally.reason("service") == SyntheticRallySource.DIED,
+		"helper_dies: the feed is lost, with the helper's reason, and the teams wither")
+	var at_death: int = lines[0]
+	_run_to(src, 44.0)
+	_check(lines[0] == at_death and _failures.size() == 1, "helper_dies: silence while dead, no healthy lines, no repeat")
+	_run_to(src, 46.0)
+	src.line.disconnect(count)
+	_check(Rally.source_name == "scripted" and Rally.up("service"), "helper_dies: back after the respawn")
+	_check(_backlogs.size() == 1 and _backlogs[0]["need"]["was"] == null and int(_backlogs[0]["counts"]["landed"]) == 1,
+		"helper_dies: one backlog line, need.was null as a respawn can't know (%s)" % [_backlogs])
+	_check(_kinds().is_empty(), "helper_dies: nothing one by one")
+	src.seek(30.0)
+	_check(_failures.size() == 2 and Rally.source_name == "none", "helper_dies: seeking into the death fails, sends no state")
+	_failures.clear()
 
 
 func _marshal_down() -> void:

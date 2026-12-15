@@ -20,6 +20,11 @@ extends RallySource
 ##                 needed from 30 s to 40 s, and it closes at 80 s.
 ##   restart       at RESTART_AT steely-ridge's session restarts as keen-ridge,
 ##                 which succeeds it (RAL-110) and keeps its claim.
+##   helper_dies   the helper itself exits at FAULT_AT: `failed` once, then
+##                 silence (no lines at all, as a dead helper says nothing),
+##                 so Rally's own watchdog stalls too. At FAULT_END it is back,
+##                 as a respawn with --after: a state line, the missed
+##                 records and one backlog line, its need.was null (YGG-24).
 ##
 ## seek(t) jumps to a moment, sending that moment's state and no events.
 
@@ -27,7 +32,8 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies"]
+const DIED := "the rally helper exited; restarting it in 2 s"
 const RESTART_AT := 20.0
 const HEAD0 := 3418
 const OPENED_AGO := 2 * 3600 + 41 * 60   # T+02:41, as the mockup
@@ -62,7 +68,7 @@ func start() -> void:
 	assert(scenario in SCENARIOS, "unknown rally scenario %s" % scenario)
 	_epoch = Time.get_unix_time_from_system() - _t
 	set_process(true)
-	line.emit(state_at(_t))
+	_speak(_t)
 
 
 func stop() -> void:
@@ -75,7 +81,15 @@ func seek(t: float) -> void:
 	_acc = 0.0
 	_missed_from = -1
 	_epoch = Time.get_unix_time_from_system() - t
-	line.emit(state_at(t))
+	_speak(t)
+
+
+## A moment's state line, or, while the helper is dead, its failure.
+func _speak(t: float) -> void:
+	if _helper_alive(t):
+		line.emit(state_at(t))
+	else:
+		failed.emit(DIED)
 
 
 func now() -> float:
@@ -85,17 +99,24 @@ func now() -> float:
 func _process(dt: float) -> void:
 	var t0 := _t
 	_t += dt * speed
+	if _helper_alive(t0) and not _helper_alive(_t):
+		failed.emit(DIED)
 	_play_between(t0, _t)
 	_acc += dt * speed
 	while _acc >= INTERVAL:
 		_acc -= INTERVAL
-		line.emit(state_at(_t))
+		if _helper_alive(_t):
+			line.emit(state_at(_t))
 
 
 # --- The script --------------------------------------------------------------
 
 func _service_up(t: float) -> bool:
-	return not (scenario == "service_down" and t >= FAULT_AT and t < FAULT_END)
+	return not (scenario in ["service_down", "helper_dies"] and t >= FAULT_AT and t < FAULT_END)
+
+
+func _helper_alive(t: float) -> bool:
+	return not (scenario == "helper_dies" and t >= FAULT_AT and t < FAULT_END)
 
 
 func _marshal_up(t: float) -> bool:
@@ -175,7 +196,9 @@ func _play_between(t0: float, t1: float) -> void:
 		if e[0] > t0 and e[0] <= t1:
 			events.append({"kind": e[1], "seq": HEAD0 + int(floor(e[0] / RECORD_EVERY)), "rally": "0xC"})
 	# The service is back: the missed records, then one line for the gap.
-	if scenario == "service_down" and FAULT_END > t0 and FAULT_END <= t1 and _missed_from >= 0:
+	if scenario in ["service_down", "helper_dies"] and FAULT_END > t0 and FAULT_END <= t1 and _missed_from >= 0:
+		if scenario == "helper_dies":
+			line.emit(state_at(t1))   # the respawned helper's first line
 		var missed := []
 		var counts := {"landed": 0, "rally_opened": 0, "rally_closed": 0}
 		var latest := {}
@@ -190,7 +213,8 @@ func _play_between(t0: float, t1: float) -> void:
 		line.emit({"t": _epoch + t1, "kind": "records", "after": _missed_from - 1, "records": missed})
 		line.emit({"t": _epoch + t1, "kind": "events", "backlog": true,
 			"from": _missed_from - 1, "to": HEAD0 + int(floor(t1 / RECORD_EVERY)),
-			"counts": counts, "latest": latest, "need": {"was": false, "now": _need(t1)}})
+			"counts": counts, "latest": latest,
+			"need": {"was": null if scenario == "helper_dies" else false, "now": _need(t1)}})
 		_missed_from = -1
 	if not fresh.is_empty():
 		line.emit({"t": _epoch + t1, "kind": "records", "after": int(fresh[0]["seq"]) - 1, "records": fresh})

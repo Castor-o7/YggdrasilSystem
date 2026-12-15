@@ -615,6 +615,11 @@ rally 0xC, with a state line every 2 s and a record every 7 s:
   40 s, and the rally closes at 80 s.
 - `restart`: at 20 s steely-ridge's session restarts as keen-ridge, which
   succeeds it and keeps its claim.
+- `helper_dies`: the helper itself exits at 15 s. It sends `failed` once
+  ("the rally helper exited; restarting it in 2 s"), then no lines at all
+  until 45 s, as a dead helper says nothing. Then it comes back as a
+  respawn with `--after` would: a state line, the missed records and one
+  backlog line whose `need.was` is null.
 
 **Failure** (YGG-19, 01-data-feed.md). A section whose source has been
 down more than two intervals is `failing(section)`: the instrument that
@@ -625,7 +630,8 @@ the line's `since_ms` where it has one. When the feed itself is the fault
 (the helper missing, exited or silent), `hull_reason` gives only "the
 rally feed is lost"; the full reason is `feed_fault()`, on the help card.
 
-`seek(t)` jumps to a moment. `tools/rally_probe.tscn` checks the whole
+`seek(t)` jumps to a moment (into helper_dies' death, it sends `failed`
+and no state). `tools/rally_probe.tscn` checks the whole
 contract headless against every scenario and exits 1 on any failure.
 
 ## Plan
