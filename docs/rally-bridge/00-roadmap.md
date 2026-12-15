@@ -1,4 +1,4 @@
-# YGG-0 — The rally bridge: roadmap DRAFT (for Josh's clearance)
+# YGG-0 — The rally bridge: roadmap (cleared to proceed by Josh, 2026-12-15)
 
 Drafted 2026-12-15 by the watchman (lucid-stag) from the four lane notes in this folder:
 01-data-feed (soaring-oasis), 02-tree (rugged-gull), 03-instruments (jade-blenny) and
@@ -85,7 +85,47 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
 | jade-blenny | M4 register and caution key | M3 |
 | chipper-chipmunk | M5 Voyage requests and queue | M5 map, helm sharing, sim, bench |
 
-## Decisions for Josh (the watchman's recommendation is in bold; "accept all" is fine)
+
+## Design answers from the references (Josh, 12-15: "use the reference material to answer design questions … EVANGELION and Yggdrasil … proceed")
+
+The references are NERViewer's `references/` (Evangelion: seven Rebuild screens and the original
+MAGI display) and NERViewer SPEC's "references, read as a vocabulary" table. Yggdrasil (Ah! My
+Goddess) is the palette and the world: pale light and gold, the tree that is a diagram, bugs as
+rabbits. Each answer below is taken from those sources and replaces the recommendations under
+"Decisions" where they differ.
+
+- **D1 Colours.** Eva's alarm device is the dense text column with a wide red bar (12.20.33,
+  `ledger`). It arrives only in the alarm state, and "serious brings the ledger in and reddens the
+  frames; critical is the only time anything blinks". So: CAUTION is the band (the ledger device,
+  drawn in a new `caution` amber key, the way NERViewer's memory gauge "warms toward amber"), plus
+  the frame of the instrument at fault warming toward amber. CRITICAL reddens every frame toward
+  `alarm`, and it is the only state that blinks. The tree never turns orange: it dims (Yggdrasil:
+  nothing saturated). The mockup's orange branch is withdrawn.
+- **D2 Gold on the rail.** "Thickness carries no data; only luminance does", and gold is Yggdrasil's
+  core light, kept for what is live. Past verifies are ticks in `cool`. Only the newest landing is
+  gold, until the next one.
+- **D3 A stalled bud.** Rebuild tempo: "nearly still … motion is data arriving, plus one slow breath".
+  A stalled claim keeps its bud (the claim is live) but loses its breath. Stillness is the tell.
+- **D4 Watchman and lamplighter** are instruments, not branches. Eva puts its systems in rings
+  (`core_ring`, `gauge`), and the tree is the crew's work. The original MAGI display (12.20.22) shows
+  ring text and orange numerals, and that register stays in `counters` only (rally clock, T+).
+- **D6 Drive pace** comes from running jobs, not CPU: "motion is data arriving".
+- **D7 Operator needed.** Ah! My Goddess: "bugs are literally rabbits. Errors hop." So a single
+  squall, then hold ether, and the CAUTION band names what is waiting. Nothing decorative keeps moving.
+- **D8 Warps.** "Nothing decorative moves", so a warp is earned. It fires on a verified story's
+  landing on main, coalesced and with a cooldown, never on unverified pushes.
+- **D9 After the close** the ship is berthed until the next rally (the station is "the only sequence
+  that ends a voyage").
+- **D11 Parked teams.** Yggdrasil's tree "remembers the day": a parked team is a ghost that can
+  revive on its branch, and ghosts fade when the rally closes.
+- **D5, D10, D18** are not reference questions; the recommendations stand (R or `--rally`,
+  persisted; gear keys mute until backtick; doc drift fixed in M5).
+
+Still the operator's, not design (they don't block starting work): installing the digest as a
+systemd unit (D17); re-designating the watchman (Rally still names vibrant-ibex); Marshal's auth
+mode before the Mac sees Marshal (D15).
+
+## Decisions for Josh (original recommendations; superseded where answered above) (the watchman's recommendation is in bold; "accept all" is fine)
 1. **Colours:** **amber only in the band plus one hairline on the instrument at fault; the tree only
    dims; critical shifts the whole frame toward alarm; a new `caution` key in both palettes.**
    This replaces the orange branch in the mockup. *(02 Q1, 03 Q5, Q6)*
