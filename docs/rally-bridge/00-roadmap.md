@@ -28,6 +28,8 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
   reads the roster every 30 s. Each source reports up/down with a reason, it exits when
   orphaned, and it has a `--once` smoke test. It never uses the viewer's `/api/status` or
   `/api/tick`. This also covers 03's "Rally feed". *(01, 03)*
+- **Operator needed = inbox URGENT > 0** (ruling 12-15, issue 1.8): the live inbox holds long-open
+  questions, so 'any open item' would hold the ship forever. Helper and bridge.
 - **Events and backlog:** rally opened/closed, landed, need set/cleared (from the operator
   inbox crossing 0), and `--after N` on respawn. A reconnect backlog arrives as ONE coalesced
   line. *(01, 04)*
@@ -39,6 +41,8 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
   parked → ghost. *(02)*
 - **Session-keyed twigs:** a session that `--succeeds` regrows in its predecessor's place. *(02)*
 - **Rally labels:** MARSHAL at the root, and a two-line label of team, claim and elapsed time. *(02)*
+- **Follow-up (from review 12-15): nudge, don't hide, live names;** succession when the successor
+  already grew a branch; keep twigs within MAX_TWIGS while old ones wither. Before rallies of 6+ teams.
 
 ### M3 — Instruments
 - **Watchman sigil:** an arc per submission waiting (gold once read), the team-check sweep on
