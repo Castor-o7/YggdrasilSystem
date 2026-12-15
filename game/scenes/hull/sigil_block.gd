@@ -58,6 +58,15 @@ var failing := false:
 ## and the inscription warms toward gold as it rises.
 var warp := 0.0
 const WARP_SPIN := 6.0
+## The register's level for this instrument (YGG-4): CAUTION when it is the
+## one at fault, its frame warms toward the caution amber; CRITICAL toward
+## alarm, past the mood every frame already has. Set by the hull.
+var fault := 0:
+	set(v):
+		if v != fault:
+			fault = v
+			_redraw_rings()
+const FAULT_WARM := 0.65
 const RABBITS := preload("res://scenes/hull/rabbits.gd")
 var _rabbits: Node2D
 
@@ -96,12 +105,28 @@ func _ready() -> void:
 	_ring_nodes.append(inner)
 	resized.connect(_fit_content)
 	_fit_content()
+	# The critical mood changes the frame color; the rings are drawn once.
+	Palette.changed.connect(_redraw_rings)
+
+
+func _redraw_rings() -> void:
+	for ring in _ring_nodes:
+		ring.queue_redraw()
+
+
+## The frame's color: the hull's (which carries the critical mood),
+## warmed if this is the instrument at fault.
+func _frame() -> Color:
+	var frame := Palette.hull_frame()
+	match fault:
+		1: return frame.lerp(Palette.color("caution"), FAULT_WARM)
+		2: return frame.lerp(Palette.color("alarm"), FAULT_WARM)
+	return frame
 
 
 func _fit_content() -> void:
 	_rings.position = size * 0.5
-	for ring in _ring_nodes:
-		ring.queue_redraw()
+	_redraw_rings()
 	queue_redraw()
 	var r := _outer_radius() - INNER_INSET
 	if _rabbits != null:
@@ -177,7 +202,7 @@ func _draw_inner(ci: CanvasItem) -> void:
 ## One ring about its own origin, unturned: the node's rotation turns it.
 func _draw_ring(ci: CanvasItem, ring: Dictionary) -> void:
 	var r: float = _outer_radius() - ring["inset"]
-	var frame := Palette.color("frame")
+	var frame := _frame()
 	var light := Palette.color("light")
 	var gold := Palette.color("core")
 	var c := Vector2.ZERO
@@ -201,7 +226,7 @@ func _draw_ring(ci: CanvasItem, ring: Dictionary) -> void:
 
 func _draw_ticks(ci: CanvasItem, ring: Dictionary) -> void:
 	var r: float = _outer_radius() - ring["inset"]
-	var frame := Palette.color("frame")
+	var frame := _frame()
 	for k in 24:
 		var d := Vector2.from_angle(TAU * float(k) / 24.0)
 		var long := k % 6 == 0

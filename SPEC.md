@@ -129,6 +129,9 @@ YggdrasilSystem/
     bin/yggapps              built helper (build.sh makes it)
     autoload/palette.gd      "Palette": VOID colors, breath
     autoload/pace.gd         "Pace": the frame rate governor (see Cost at idle)
+    autoload/register.gd     "Register": calm, caution or critical; instruments
+                             propose {what, why}, one shows at a time (YGG-4,
+                             docs/rally-bridge/03-instruments.md (d))
     autoload/workspace.gd    "Workspace": spawns yggapps, one App record per
                              application, alive or withered; scripted day
                              as the fallback
@@ -150,6 +153,8 @@ YggdrasilSystem/
     scenes/blocks/           instruments that go inside blocks: clock
     scenes/hull/nerviewer_dock.gd  measures the NERViewer sigil, writes the
                              dock file, launches NERViewer, cleans up
+    scenes/hull/band.gd      the register's caution band (Eva's ledger device);
+                             critical reddens the hull's frames and blinks it
     scenes/hull/inscription.gd  Inscription: the verse strips rasterized near
                              display size and laid along the middle ring as
                              textured quads (replaced the text ring 2026-09-09)
@@ -161,6 +166,8 @@ YggdrasilSystem/
                              hidden or stopped, CPU and render items per frame
     tools/gearwalk.tscn/.gd  every gear walked, stills per phase and the
                              frame either side of each boundary (review)
+    tools/register_probe.tscn/.gd the register's rules, and shots of calm,
+                             caution and critical in screenshots/register/
     tools/voyage_sim.tscn/.gd eight hours of Voyage headless, grammar checked
 ```
 

@@ -36,8 +36,29 @@ const VOID := {
 
 
 
+## The register's critical mood, 0..1 (YGG-4): every frame of the hull
+## (the instruments' rings, the rail) reddens toward alarm, the whole piece
+## changes mood, not one glyph (NERViewer's thermal rule, its palette.gd).
+## Only `hull_frame` carries it: the void and the tree keep `frame`, since
+## the tree never takes the register's colors (roadmap D1). Set by
+## Register; what is drawn once per layout redraws on `changed`.
+var mood := 0.0
+const MOOD_FRAME := 0.6
+
+
 func color(key: String) -> Color:
 	return VOID[key]
+
+
+## The hull's frame color: `frame`, reddened by the critical mood.
+func hull_frame() -> Color:
+	return VOID["frame"].lerp(VOID["alarm"], MOOD_FRAME * mood)
+
+
+func set_mood(k: float) -> void:
+	if k != mood:
+		mood = k
+		changed.emit()
 
 
 func breath_period() -> float:

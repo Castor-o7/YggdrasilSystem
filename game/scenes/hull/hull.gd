@@ -35,6 +35,9 @@ var _docked: Array = []  # [block, side ("left"/"right"), index]
 var _laid_for := Vector2.ZERO
 ## The rail, drawn once per layout on a child under the instruments.
 var _rail: Node2D
+## The register's band (YGG-4), over the instruments.
+const BAND := preload("res://scenes/hull/band.gd")
+var band: Node2D
 
 
 func _ready() -> void:
@@ -48,6 +51,14 @@ func _ready() -> void:
 	_garage.draw.connect(_draw_garage)
 	add_child(_garage)
 	move_child(_garage, 1)
+	band = BAND.new()
+	band.name = "Band"
+	add_child(band)
+	band.z_index = 2
+	# The register: the instrument at fault warms; the critical mood changes
+	# the frame, which the rail draws once per layout.
+	Register.changed.connect(_on_register)
+	Palette.changed.connect(_rail.queue_redraw)
 
 
 func _process(_dt: float) -> void:
@@ -56,6 +67,7 @@ func _process(_dt: float) -> void:
 		_laid_for = s
 		_layout(s)
 		_rail.queue_redraw()
+		band.frame_size = s
 	# The rail breathes by modulate; it is drawn only when laid out.
 	_rail.modulate.a = 0.85 + 0.15 * Palette.breath()
 
@@ -66,12 +78,18 @@ func dock(block: Control, side: String, index: int) -> void:
 		block.gui_input.connect(_block_input.bind(block))
 	_docked.append([block, side, index])
 	_laid_for = Vector2.ZERO
+	block.fault = Register.fault(block.title)
 
 
 ## The warp, 0..1: handed to every instrument.
 func set_warp(k: float) -> void:
 	for entry in _docked:
 		entry[0].warp = k
+
+
+func _on_register() -> void:
+	for entry in _docked:
+		entry[0].fault = Register.fault(entry[0].title)
 
 
 ## Where every instrument sits: title -> "side:index".
@@ -207,7 +225,7 @@ func _draw_rail() -> void:
 	var s := _laid_for
 	if s == Vector2.ZERO:
 		return
-	var frame := Palette.color("frame")
+	var frame := Palette.hull_frame()
 	var light := Palette.color("light")
 	var breathe := 1.0   # the rail node's modulate breathes
 	var y := s.y - s.y * RAIL
