@@ -300,6 +300,17 @@ until the rally asks for the departure. Rally mode off turns a mooring
 into an ordinary berth and a hold into the next leg. `tools/voyage_sim`
 checks all of this after its eight hours (YGG-11).
 
+The rally's events wait their turn in a `RallyQueue`
+(`rally/rally_queue.gd`, YGG-14), coalesced by kind, and the queue
+gives at most one movement at a time, in priority order: the close, the
+open, letting go of a hold, the onset of a need, a landing. Limits: a
+warp at most once per 10 min, the landings between folded into the next
+one; 2 min from the start of a gate, squall or warp to the next squall or
+warp; a squall once per need and at most once per 15 min; one gate and
+one arrival per rally; nothing for a landing outside a rally, while the
+operator is needed or while moored. A reconnect's backlog becomes at most
+one movement. `tools/rally_queue_probe.tscn` checks it.
+
 Nothing is drawn for it. Every choice is printed with its reason
 (`voyage: leg, ether for 9 min, squall at 4:12`), so the log shows it
 think. If Voyage is switched on mid-sequence it waits for the settle;
