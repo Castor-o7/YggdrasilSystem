@@ -53,6 +53,10 @@ const NEAR_WIDTH := 1.5
 const FAR_WIDTH := 0.7
 const UP := Vector3(0.0, 1.0, 0.0)
 
+## What the tree draws: anything shaped like the Workspace autoload, with
+## `apps` (id to an App-shaped record), `alive_apps()`, `source_name` and
+## `clock`. The workspace unless told otherwise; set_source() swaps it.
+var source: Node
 ## Per-app drawing state, keyed by app id.
 var _branches: Dictionary[String, Branch] = {}
 var _font: Font
@@ -94,6 +98,8 @@ class Branch:
 
 
 func _ready() -> void:
+	if source == null:
+		source = Workspace
 	_font = ThemeDB.fallback_font
 	_bloom = _bloom_texture()
 	_mat = ShaderMaterial.new()
@@ -124,7 +130,7 @@ func _process(dt: float) -> void:
 
 ## Fold the workspace into drawing state: assign slots, grow, wither.
 func _sync(dt: float) -> void:
-	var alive := Workspace.alive_apps()
+	var alive: Array = source.alive_apps()
 	# Slots: spread evenly left to right as the old flat fan was, every
 	# other one leaning behind the trunk and the rest toward the viewer, as
 	# far as the leftover length allows. Order comes from a hash of the app
@@ -154,7 +160,7 @@ func _sync(dt: float) -> void:
 	# the trunk: the same place across the crown, the other depth. Slots
 	# alternate front and back, so no live branch is there.
 	for id in _branches:
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		if app != null and app.alive:
 			continue
 		var g: Branch = _branches[id]
@@ -165,7 +171,7 @@ func _sync(dt: float) -> void:
 				break
 	for id in _branches:
 		var b: Branch = _branches[id]
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		var alive_now: bool = app != null and app.alive
 		b.az = _approach_angle(b.az, b.az_target, TURN * dt)
 		b.el = move_toward(b.el, b.el_target, TURN * dt)
@@ -192,7 +198,7 @@ func _sync(dt: float) -> void:
 	# A branch faded to nothing is gone, bough and all; its app grows a new
 	# one if it comes back.
 	for id in _branches.keys():
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		if _branches[id].life > 0.0 or (app != null and app.alive):
 			continue
 		_branches.erase(id)
@@ -211,7 +217,7 @@ func _sync(dt: float) -> void:
 func _kept_ghosts() -> Dictionary:
 	var dead: Array = []
 	for id in _branches:
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		if app == null or app.alive:
 			continue
 		var stay: float = app.gone - app.seen
@@ -221,7 +227,7 @@ func _kept_ghosts() -> Dictionary:
 			dead.append(app)
 	dead.sort_custom(func(a, b): return a.gone > b.gone if a.gone != b.gone else a.id < b.id)
 	var out := {}
-	var cap := dead.size() if Workspace.source_name == "none" else MAX_GHOSTS
+	var cap := dead.size() if source.source_name == "none" else MAX_GHOSTS
 	for i in mini(dead.size(), cap):
 		out[dead[i].id] = true
 	return out
@@ -239,6 +245,15 @@ func clear() -> void:
 	_signature = []
 
 
+## Draw another source's records. Every branch is forgotten first: ids
+## from one source mean nothing in another, and none may grow on as a ghost.
+func set_source(s: Node) -> void:
+	if s == source:
+		return
+	source = s
+	clear()
+
+
 static func _slot_key(id: String) -> float:
 	return float(hash(id) % 100000) / 100000.0
 
@@ -251,12 +266,12 @@ static func _approach_angle(a: float, target: float, step: float) -> float:
 ## Branch length grows with how long the app has been open: an hour is
 ## already most of the way, a working day is the full reach. A withered
 ## branch keeps the reach it had when its app quit (Branch.reach).
-static func _length(app) -> float:
+func _length(app) -> float:
 	var hours := 0.0
 	if app.launched > 0.0:
 		hours = maxf(0.0, (Time.get_unix_time_from_system() - app.launched) / 3600.0)
 	else:
-		hours = Workspace.clock / 60.0  # scripted day: a minute is an hour
+		hours = source.clock / 60.0  # scripted day: a minute is an hour
 	var k := clampf(log(1.0 + hours) / log(9.0), 0.0, 1.0)
 	return lerpf(BRANCH_MIN, BRANCH_MAX, k)
 
@@ -308,7 +323,7 @@ func _lay_out() -> void:
 	var key: Array = [_os, Palette.hair, Palette.lift]
 	for id in _branches:
 		var b: Branch = _branches[id]
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		if app == null:
 			continue
 		key.append([id, snappedf(b.az, 0.001), snappedf(b.el, 0.001), snappedf(b.growth, 0.005), snappedf(b.reach, 0.25)])
@@ -333,7 +348,7 @@ func _build_geometry() -> void:
 	_laid.clear()
 	for id in _branches:
 		var b: Branch = _branches[id]
-		var app = Workspace.apps.get(id)
+		var app = source.apps.get(id)
 		var bough := _bough(id)
 		if app == null or b.growth <= 0.0:
 			bough.visible = false
