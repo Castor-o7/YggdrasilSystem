@@ -63,6 +63,7 @@ class Team extends "res://autoload/workspace.gd".App:
 	var stall := ""           # a `rally stalls` row, or ""
 	var wake := ""            # Marshal's wake: waiting, channel, busy, none
 	var activity := ""        # the session's declared activity
+	var held := false         # alive when the feed was lost: the frozen tree keeps it (YGG-30)
 	## The team this one restarts, as the ledger confirms it (RAL-110), or
 	## "". The successor is a Team of its own: the tree maps it onto its
 	## predecessor's branch, which withers in the same read.
@@ -86,6 +87,13 @@ var _up := {}               # source ("service", ...) -> {up, reason, since}
 var _last_line := -1.0      # clock of the last line; below 0, none yet
 var _stalled := false
 var _lost_at := -1.0        # clock when the teams were lost; below 0, not lost
+## The feed is lost and the rally's last known picture holds, frozen (YGG-30,
+## lucid-stag from Eva's NO SIGNAL: a display freezes on its last frame, it
+## doesn't go blank). The teams still read as withered (alive false, the
+## contract unchanged); those alive at the loss are `held`, and the tree
+## draws them as they were, still and dimmed. A good read thaws it; stop()
+## ends it.
+var frozen := false
 
 
 func _ready() -> void:
@@ -154,6 +162,7 @@ func stop() -> void:
 	_stalled = false
 	_set_down("service", "stopped", 0.0, true)
 	_lose_teams()
+	_thaw()
 	changed.emit()
 
 
@@ -357,6 +366,7 @@ func _ingest_teams(list: Array) -> void:
 			team.active = false
 			team.cpu = 0.0
 	_lost_at = -1.0
+	_thaw()
 
 
 func _ingest_records(list: Array) -> void:
@@ -388,11 +398,20 @@ func _lose_teams() -> void:
 		if team.alive:
 			if _lost_at < 0.0:
 				_lost_at = clock
+			team.held = true
+			frozen = true
 			team.alive = false
 			team.gone = _lost_at
 			team.active = false
 			team.cpu = 0.0
 	_name_source(false)
+
+
+## The frozen picture ends: a good read, or the rally mode stopped.
+func _thaw() -> void:
+	frozen = false
+	for id in apps:
+		apps[id].held = false
 
 
 func _name_source(service_up: bool) -> void:

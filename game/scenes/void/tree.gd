@@ -41,6 +41,12 @@ const MAX_TWIGS := 8
 const GROW := 1.8                # seconds for a branch to grow in
 const WITHER := 6.0              # seconds for a branch to fade after quit
 const GHOST := 0.22              # how much of a withered branch remains
+## Rally mode, the feed lost (YGG-30): the last known tree holds, still, at
+## the ghost register's level once the outage is past its grace; a blip
+## (Rally.failing false) holds it whole. FROZEN_BREATH is the breath it
+## stops at.
+const FROZEN := 0.45
+const FROZEN_BREATH := 0.5
 const MAX_GHOSTS := 5            # withered branches kept, the latest to quit; the rest fade out
 const GHOST_STAY := 120.0        # seconds an app must have been open to leave a ghost
 const TURN := 1.2                # radians per second a branch swings to its slot
@@ -135,11 +141,46 @@ func _process(dt: float) -> void:
 		_os = Vector2(s.x * 0.5, s.y - OS_RISE)
 	_sync(dt)
 	_lay_out()
-	_crown.modulate.a = 0.85 + 0.15 * Palette.breath()
+	_crown.modulate.a = 0.85 + 0.15 * _breath()
+
+
+## Rally mode with the feed lost: the last known picture holds (Rally.frozen).
+func _frozen() -> bool:
+	return _rally and source.get("frozen") == true
+
+
+## A team the frozen picture keeps as it was: alive when the feed was lost.
+func _held(app) -> bool:
+	return app != null and _frozen() and app.get("held") == true
+
+
+## Alive, or held as alive by the frozen picture.
+func _shown_alive(app) -> bool:
+	return app != null and (app.alive or _held(app))
+
+
+## The breath, stopped while the picture is frozen: stillness is the tell.
+func _breath() -> float:
+	return FROZEN_BREATH if _frozen() else Palette.breath()
+
+
+## The frozen picture: nothing moves, grows, turns or flows. A held branch
+## keeps its life through the grace, then dims to FROZEN; a branch that was
+## already a ghost stays one.
+func _sync_frozen(dt: float) -> void:
+	var dim: bool = source.failing("service") if source.has_method("failing") else true
+	for id in _branches:
+		var b: Branch = _branches[id]
+		var app = source.apps.get(id)
+		if _held(app):
+			b.life = move_toward(b.life, FROZEN if dim else 1.0, dt / FADE_FROZEN)
 
 
 ## Fold the workspace into drawing state: assign slots, grow, wither.
 func _sync(dt: float) -> void:
+	if _frozen():
+		_sync_frozen(dt)
+		return
 	var alive: Array = source.alive_apps()
 	if _rally:
 		_succeed(alive)
@@ -386,6 +427,9 @@ func _rally_ghosts() -> Dictionary:
 	return out
 
 
+const FADE_FROZEN := 1.5         # seconds to the frozen level
+
+
 ## Forget every branch, boughs and all (the shots tool, between the live
 ## frame and the scripted day).
 func clear() -> void:
@@ -411,13 +455,13 @@ func set_source(s: Node, rally := false) -> void:
 ## The gold bud: the frontmost app, or in rally mode a team's open claim.
 func _bud(app) -> bool:
 	if _rally:
-		return app.alive and not str(app.story).is_empty()
+		return _shown_alive(app) and not str(app.story).is_empty()
 	return app.active
 
 
 ## Dimmed: a hidden app, or in rally mode a stalled or resting team.
 func _dim(app) -> bool:
-	if not app.alive:
+	if not _shown_alive(app):
 		return false
 	if _rally:
 		return not str(app.stall).is_empty() or app.resting
@@ -491,8 +535,8 @@ func _lay_out() -> void:
 	var frame := Palette.color("frame")
 	var light := Palette.color("light")
 	var gold := Palette.color("core")
-	var breathe := 0.85 + 0.15 * Palette.breath()
-	_mat.set_shader_parameter("breath", Palette.breath())
+	var breathe := 0.85 + 0.15 * _breath()
+	_mat.set_shader_parameter("breath", _breath())
 	_mat.set_shader_parameter("headroom", Palette.headroom)
 	_mat.set_shader_parameter("hair", Palette.hair)
 	_mat.set_shader_parameter("lift", Palette.lift)
@@ -759,12 +803,12 @@ func _place_labels() -> Array:
 		if b.growth < 1.0:
 			continue
 		var app = entry[2]
-		ranked.append([(2.0 if app.alive else 0.0) + float(entry[5]), _label(entry).rect.grow(2.0), app.id])
+		ranked.append([(2.0 if _shown_alive(app) else 0.0) + float(entry[5]), _label(entry).rect.grow(2.0), app.id])
 	ranked.sort_custom(func(p, q): return p[0] > q[0])
 	for r in ranked:
 		var app = source.apps.get(r[2])
 		var steps: Array = [0.0]
-		if app != null and app.alive:
+		if _shown_alive(app):
 			for i in range(1, NUDGES + 1):
 				steps.append(-float(i))
 				steps.append(float(i))
@@ -878,4 +922,6 @@ func _draw_cores() -> void:
 		var pts: PackedVector2Array = entry[4]
 		if _dim(app):
 			_stilled_halo(pts[-1], entry[6])
-		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95))
+		# A held bud (the frozen picture) dims with its branch: last known, not lit.
+		var k := b.life if _held(app) else 1.0
+		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95 * k))

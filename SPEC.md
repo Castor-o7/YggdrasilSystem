@@ -630,6 +630,20 @@ the line's `since_ms` where it has one. When the feed itself is the fault
 (the helper missing, exited or silent), `hull_reason` gives only "the
 rally feed is lost"; the full reason is `feed_fault()`, on the help card.
 
+**The frozen tree** (YGG-30; Eva's NO SIGNAL freezes on the last frame, it
+doesn't go blank). When the teams are lost, `Rally.frozen` is set and the
+teams alive at that moment are `held`. They still read as withered
+(`alive` false; the contract is unchanged). The tree keeps them as they
+were: the same branches in their places, grown as they were, twigs, buds
+and names. Nothing grows, turns, flows or breathes. During the grace they
+are whole; once `failing("service")`, they and their buds dim to
+`FROZEN` (0.45), the ghost register's level. That level was chosen from
+stills over Josh's real ground, the Plasma colour (0,2,4), where 0.3 lost
+the names. There are no second lines, since their times would run on. The
+first good read thaws it; `stop()` ends it. This holds in every window
+mode: desktop and zen change the desk's own chrome and never hide the
+cockpit (lucid-stag, YGG-30).
+
 `seek(t)` jumps to a moment (into helper_dies' death, it sends `failed`
 and no state). `tools/rally_probe.tscn` checks the whole
 contract headless against every scenario and exits 1 on any failure.

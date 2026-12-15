@@ -49,6 +49,35 @@ func _ready() -> void:
 	_check("a stalled claim keeps its bud and dims", tree._bud(gull) and tree._dim(gull))
 	gull.stall = ""
 
+	# The feed lost (YGG-30): the last known tree holds, frozen. The same
+	# branches, unmoved, grown as they were, the buds kept, at the ghost
+	# register's level once past the grace; still, not breathing.
+	src = _play(tree, "service_down", 14.0)
+	var held_was := {}
+	for id in tree._branches:
+		var b = tree._branches[id]
+		held_was[id] = [snappedf(b.az, 0.001), snappedf(b.el, 0.001), b.growth, b.twigs.duplicate(), b.heat, b.sap]
+	var buds := _count_buds(tree)
+	var at := 14.0
+	while at < 30.0:
+		at += 2.0
+		src.seek(at)
+		_settle(tree, 10)
+	_settle(tree, 60)
+	_check("feed lost: the picture freezes", Rally.frozen and tree._frozen())
+	_check("frozen: the same branches", tree._branches.keys().size() == held_was.size() and _all(held_was.keys(), func(id): return tree._branches.has(id)))
+	_check("frozen: nothing moved, grew or flowed", _all(held_was.keys(), func(id):
+		var b = tree._branches[id]
+		return [snappedf(b.az, 0.001), snappedf(b.el, 0.001), b.growth, b.twigs, b.heat, b.sap] == held_was[id]))
+	_check("frozen: the held at the ghost register's level", _all(held_was.keys(), func(id):
+		return not Rally.apps[id].held or is_equal_approx(tree._branches[id].life, TREE.FROZEN)))
+	_check("frozen: above a withered ghost", TREE.FROZEN > TREE.GHOST)
+	_check("frozen: the buds kept (%d)" % buds, buds > 0 and _count_buds(tree) == buds)
+	_check("frozen: no breath", tree._breath() == TREE.FROZEN_BREATH)
+	src.seek(50.0)
+	_settle(tree, 40)
+	_check("back up: it thaws", not Rally.frozen and not tree._frozen() and Rally.apps.values().all(func(a): return not a.held))
+
 	# service_down, 30 s in: nothing reads the rally, so every team is a ghost and all hold.
 	src = _play(tree, "service_down", 30.0)
 	_check("with the service down every team is a ghost", Rally.source_name == "none" and Rally.alive_apps().is_empty())
@@ -199,6 +228,14 @@ func _play(tree: Node2D, scenario: String, t: float) -> SyntheticRallySource:
 func _settle(tree: Node2D, n: int) -> void:
 	for i in n:
 		tree._sync(0.1)
+
+
+func _count_buds(tree: Node2D) -> int:
+	var n := 0
+	for id in tree._branches:
+		if tree._bud(Rally.apps[id]):
+			n += 1
+	return n
 
 
 func _all(ids: Array, f: Callable) -> bool:
