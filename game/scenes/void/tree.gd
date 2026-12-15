@@ -45,6 +45,7 @@ const MAX_GHOSTS := 5            # withered branches kept, the latest to quit; t
 const GHOST_STAY := 120.0        # seconds an app must have been open to leave a ghost
 const TURN := 1.2                # radians per second a branch swings to its slot
 const LABEL_SIZE := 10
+const ROOT_NAME := "MARSHAL"     # the root's name in rally mode; the OS node has none
 
 ## Depth. The camera sits this far in front of the OS node (design px):
 ## a branch reaching toward it grows, one reaching away shrinks.
@@ -441,7 +442,7 @@ func _redraw_crown_if_changed() -> void:
 		var app = entry[2]
 		var pts: PackedVector2Array = entry[4]
 		sig.append([app.id, app.name, (pts[-1] / TIP_STEP).round(), b.growth >= 1.0, b.twigs.duplicate(),
-			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02)])
+			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02), _subline(app)])
 	if sig != _signature:
 		_signature = sig
 		_crown.queue_redraw()
@@ -489,6 +490,11 @@ func _draw_crown() -> void:
 	if lift > 0.0:
 		_glow(_os, 56.0, Palette.dim(light, 0.1 * lift))
 		_glow(_os, 16.0, Palette.dim(light, 0.4 * lift))
+	if _rally:
+		var w := _font.get_string_size(ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
+		c.draw_string(_font, _os + Vector2(-16.0 - w, 14.0), ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE,
+			Palette.dim(light, minf(1.0, 0.4 * up)))
+	var yielded := _yielded_labels()
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
@@ -554,15 +560,115 @@ func _draw_crown() -> void:
 			c.draw_circle(tip, 1.4 * k * (1.0 + 0.2 * lift), Palette.dim(light, 0.6 * b.life))
 		# The name, thin and uppercase, set off the tip on the branch's side;
 		# nearer names are a little larger; lifted, brighter.
-		var label: String = str(app.name).to_upper()
-		var px := clampi(roundi(LABEL_SIZE * k), 8, 12)
-		var w := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
-		var off := Vector2.from_angle(dir) * (TWIG_LEN * k + 14.0)
-		var at := tip + off + Vector2(-w * 0.5 if absf(cos(dir)) < 0.35 else (0.0 if cos(dir) > 0.0 else -w), 3.0)
+		if yielded.has(app.id):
+			continue
+		var lab: Dictionary = _label(entry)
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A hidden app's name is lifted less: it stays a step below.
 		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
-		c.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Palette.dim(light, label_alpha))
+		c.draw_string(_font, lab.at, lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.px, Palette.dim(light, label_alpha))
+		# Rally mode: a second line, smaller and a step below, saying what
+		# the team holds, or why it holds nothing.
+		if not lab.sub.is_empty():
+			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(light, label_alpha * 0.75))
+
+
+## Where a branch's name goes, and in rally mode its second line: the
+## text, its size and place, and the rect both take.
+func _label(entry: Array) -> Dictionary:
+	var app = entry[2]
+	var pts: PackedVector2Array = entry[4]
+	var k: float = entry[6]
+	var tip := pts[-1]
+	var dir := (pts[-1] - pts[-2]).angle()
+	var text: String = str(app.name).to_upper()
+	var px := clampi(roundi(LABEL_SIZE * k), 8, 12)
+	var w := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
+	var sub := _subline(app)
+	var sub_px := maxi(7, px - 2)
+	var sub_w := _font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_px).x if not sub.is_empty() else 0.0
+	var off := Vector2.from_angle(dir) * (TWIG_LEN * k + 14.0)
+	# Centred over an upright branch, else set off on the branch's side;
+	# the second line aligns with the first.
+	var upright := absf(cos(dir)) < 0.35
+	var right := cos(dir) > 0.0
+	var at := tip + off + Vector2(-w * 0.5 if upright else (0.0 if right else -w), 3.0)
+	# Over an upright branch both lines stand above the tip, clear of it.
+	if upright and not sub.is_empty():
+		at.y -= sub_px + 2.0
+	var sub_at := Vector2(tip.x + off.x + (-sub_w * 0.5 if upright else (0.0 if right else -sub_w)), at.y + px + 2.0)
+	var rect := Rect2(at - Vector2(0.0, px), Vector2(w, px + 3.0))
+	if not sub.is_empty():
+		rect = rect.merge(Rect2(sub_at - Vector2(0.0, sub_px), Vector2(sub_w, sub_px + 3.0)))
+	return {"text": text, "at": at, "px": px, "sub": sub, "sub_at": sub_at, "sub_px": sub_px, "rect": rect}
+
+
+## Rally mode: names that would sit over another's give way. A ghost yields
+## to a live team, and of two alike the farther yields. Out of rally mode
+## names are left as they always were.
+func _yielded_labels() -> Dictionary:
+	var out := {}
+	if not _rally:
+		return out
+	var shown: Array = []   # [rank, rect, id], drawn ones
+	var ranked: Array = []
+	for entry in _laid:
+		var b: Branch = entry[1]
+		if b.growth < 1.0:
+			continue
+		var app = entry[2]
+		ranked.append([(2.0 if app.alive else 0.0) + float(entry[5]), _label(entry).rect.grow(2.0), app.id])
+	ranked.sort_custom(func(p, q): return p[0] > q[0])
+	for r in ranked:
+		var clear := true
+		for s in shown:
+			if r[1].intersects(s[1]):
+				clear = false
+				break
+		if clear:
+			shown.append(r)
+		else:
+			out[r[2]] = true
+	return out
+
+
+## A team's second line, uppercase as its name: the claim and how long it
+## has held it; or the stall and how long since its last record; resting;
+## parked, and when; or no claim. Minutes step once a minute (the crown's
+## signature carries the line). Out of rally mode, or while nothing reads
+## the rally, there is none.
+func _subline(app) -> String:
+	if not _rally or source.source_name == "none":
+		return ""
+	var now := Time.get_unix_time_from_system()
+	if not app.alive:
+		var at: float = now - (source.clock - app.gone)
+		return "PARKED %s" % _clock_time(at)
+	if not str(app.stall).is_empty():
+		var why := str(app.stall).replace("_", " ").to_upper()
+		return why if app.last_record <= 0.0 else "%s · %s" % [why, _span(now - app.last_record)]
+	if not str(app.story).is_empty():
+		var part := " P%d" % app.part if app.part > 0 else ""
+		var held := " · %s" % _span(now - app.claim_since) if app.claim_since > 0.0 else ""
+		return "%s%s%s" % [str(app.story).to_upper(), part, held]
+	if app.resting:
+		return "RESTING"
+	return "NO CLAIM"
+
+
+## Whole minutes, as 7M or 2H 05M.
+static func _span(seconds: float) -> String:
+	var m := int(maxf(0.0, seconds) / 60.0)
+	if m < 60:
+		return "%dM" % m
+	return "%dH %02dM" % [m / 60, m % 60]
+
+
+## The local wall clock at a unix time, as 13:02.
+static func _clock_time(unix: float) -> String:
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var t := Time.get_datetime_dict_from_unix_time(int(unix) + bias)
+	return "%02d:%02d" % [t.hour, t.minute]
 
 
 ## A soft round light of `radius` on the crown, `color` its centre.

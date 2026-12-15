@@ -1,7 +1,8 @@
 extends Node
 ## The tree in rally mode (YGG-10): a bud is an open claim, the sap runs
 ## only while a job does, a stall dims, a parked team stays a ghost until
-## the close. Plays the synthetic scenarios (rally/rally_synthetic.gd) and
+## the close. Its labels (YGG-12): a second line, and ghosts' names giving
+## way to live ones. Plays the synthetic scenarios (rally/rally_synthetic.gd) and
 ## steps the tree by hand. Prints each check and exits 1 on any failure.
 ## Run: godot --headless --path game res://tools/rally_tree_probe.tscn
 
@@ -25,12 +26,21 @@ func _ready() -> void:
 	_check("and on no other, however recent its records", _all(["deft-pelican", "steely-ridge", "vibrant-gull"], func(id): return tree._branches[id].heat < BEAD))
 	_check("a parked team stays a ghost, though it ran briefly", tree._branches.has("sleek-moth") and is_equal_approx(tree._branches["sleek-moth"].life, TREE.GHOST))
 	_check("a ghost has no bud", not tree._bud(apps["sleek-moth"]))
+	# Labels (YGG-12): a second line for what the team holds, or why not.
+	_check("a claim's line names it, its part and how long it's held", tree._subline(apps["deft-pelican"]) == "DSM-125 P1 · 38M")
+	_check("a claim without a part names the story alone", tree._subline(apps["steely-ridge"]).begins_with("DSM-52 · "))
+	_check("a parked team's line says so, and when", tree._subline(apps["sleek-moth"]).begins_with("PARKED "))
+	tree._lay_out()
+	var yielded: Dictionary = tree._yielded_labels()
+	_check("a ghost's name gives way to a live one it would sit on", yielded.has("sleek-moth"))
+	_check("no live team's name gives way", _all(["deft-pelican", "steely-ridge", "vibrant-gull", "balmy-earwig"], func(id): return not yielded.has(id)))
 
 	# caution, 30 s in: vibrant-gull has dropped its claim and stalled.
 	src = _play(tree, "caution", 30.0)
 	apps = Rally.apps
 	_check("a stalled team dims", tree._dim(apps["vibrant-gull"]))
 	_check("having dropped its claim, it has no bud", not tree._bud(apps["vibrant-gull"]))
+	_check("a stall's line gives its reason", tree._subline(apps["vibrant-gull"]).begins_with("MISSED CHECK IN"))
 	_check("the others neither dim nor lose their buds", _all(["deft-pelican", "steely-ridge", "balmy-earwig"], func(id): return tree._bud(apps[id]) and not tree._dim(apps[id])))
 
 	# A stalled claim (D3): the bud stays, its halo goes still on the cores.
@@ -42,6 +52,7 @@ func _ready() -> void:
 	# service_down, 30 s in: nothing reads the rally, so every team is a ghost and all hold.
 	src = _play(tree, "service_down", 30.0)
 	_check("with the service down every team is a ghost", Rally.source_name == "none" and Rally.alive_apps().is_empty())
+	_check("while nothing reads the rally, no second lines", _all(tree._branches.keys(), func(id): return tree._subline(Rally.apps[id]).is_empty()))
 	_check("and every ghost holds", tree._branches.size() == 5 and _all(tree._branches.keys(), func(id): return tree._branches[id].life >= TREE.GHOST - 0.001))
 	src.seek(50.0)
 	_settle(tree, 40)
@@ -64,6 +75,17 @@ func _ready() -> void:
 	_check("in workspace mode the bud is the frontmost app", tree._bud(app))
 	_check("and the dim is a hidden app", tree._dim(app))
 	_check("and the heat is the CPU", is_equal_approx(tree._heat_of(app), 0.03))
+	_check("and names have no second line", tree._subline(app).is_empty())
+	_check("and no name gives way", tree._yielded_labels().is_empty())
+	var idle := Rally.Team.new()
+	idle.alive = true
+	tree.set_source(Rally, true)
+	Rally.use_synthetic("calm")
+	_check("a team with no claim says so", tree._subline(idle) == "NO CLAIM")
+	idle.resting = true
+	_check("a resting team says so", tree._subline(idle) == "RESTING")
+	Rally.stop()
+	_check("spans read as minutes, then hours", tree._span(7 * 60) == "7M" and tree._span(125 * 60 + 30) == "2H 05M")
 
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
