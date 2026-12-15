@@ -35,7 +35,7 @@
 #
 # Events (YGG-13), on "events" lines: rally_opened and rally_closed (open_rally
 # and close_rally records), landed (a merge record), need_set and need_cleared
-# (the operator's inbox crossing 0). After an outage, or from --after N on a
+# (the operator's urgent inbox items crossing 0). After an outage, or from --after N on a
 # respawn, everything missed comes as ONE backlog line of coalesced counts,
 # never as events one by one.
 #
@@ -440,7 +440,10 @@ class Feed:
 			projects = list(open_rally.get("projects", [])) if open_rally else []
 			self.projects = projects
 			self.rally_name = str(open_rally.get("name", "")) if open_rally else self.rally_name
-			need = int(inbox.get("open", 0)) > 0
+			# The operator is needed while an urgent item waits: open items
+			# alone (old questions) aren't a call (issue 1.8; as the
+			# watchman's sigil reads it).
+			need = int(inbox.get("urgent", 0)) > 0
 			if due_roadmaps or self.roadmaps is None:
 				self.roadmaps = self.read_roadmaps(projects)
 			self.service_down_since = None

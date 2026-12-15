@@ -531,8 +531,10 @@ gone quiet is a stall in its own right, so the disc says so.
   `close_rally` records.
 - `landed` comes from a `merge` record. A landing not recorded with
   `rally merge` isn't seen.
-- `need_set` and `need_cleared` come from the operator's inbox crossing
-  0. The first read is a baseline and sends nothing.
+- `need_set` and `need_cleared` come from the count of the operator's
+  URGENT inbox items crossing 0. Open items alone, such as old questions,
+  don't mean the operator is needed now (issue 1.8). This matches the
+  watchman's sigil. The first read is a baseline and sends nothing.
 
 A gap in the feed (the service unreachable, or a respawn, which the
 cockpit starts with `--after <the last head it saw>`) never comes as

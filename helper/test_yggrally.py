@@ -298,7 +298,7 @@ class EventTests(Fixture):
 		self.assertIsNone(f.take_events(), "the first read is a baseline, not news")
 		self.records.append(record(101, "merge", "deft-pelican", commit="fec64ee0123456789"))
 		self.records.append(record(102, "close_rally", "watchman", story=""))
-		self.routes["/v1/inbox"] = {"open": 0, "urgent": 0}
+		self.routes["/v1/inbox"] = {"open": 22, "urgent": 0}   # old questions only
 		self.assertEqual(len(f.probe()), 2)
 		f.state(False)
 		ev = f.take_events()
@@ -307,7 +307,10 @@ class EventTests(Fixture):
 			"commit": "fec64ee01234", "team": "deft-pelican"})
 		self.assertEqual(ev["events"][1]["rally"], "0xC")
 		self.assertIsNone(f.take_events())
-		self.routes["/v1/inbox"] = {"open": 2, "urgent": 1}
+		self.routes["/v1/inbox"] = {"open": 22, "urgent": 0}
+		f.state(False)
+		self.assertIsNone(f.take_events(), "open items alone don't call the operator")
+		self.routes["/v1/inbox"] = {"open": 23, "urgent": 1}
 		f.state(False)
 		self.assertEqual([e["kind"] for e in f.take_events()["events"]], ["need_set"])
 
