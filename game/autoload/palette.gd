@@ -26,6 +26,11 @@ const VOID := {
 	"core": Color("#F2D48A"),
 	"cool": Color("#9EF0C8"),
 	"alarm": Color("#FF7A1A"),
+	## The register's amber (YGG-3): halfway from core to alarm, as
+	## NERViewer's memory gauge warms. The caution band and the hairline of
+	## the instrument at fault, nothing else. NERViewer's Yggdrasil theme
+	## carries the same value, so the two stay one family.
+	"caution": Color("#F8A752"),
 	"breath_period": 10.0,
 }
 
