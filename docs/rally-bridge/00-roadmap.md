@@ -65,6 +65,8 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
 - **Caution band and critical mood:** a band with one hairline on the instrument at fault, the
   tree only dimming, and critical turning the frame toward alarm (NERViewer palette.gd:138). *(03)*
 - **Failure rendering:** rabbits, the ghost register and dated last-known values. *(01)*
+- **Follow-up (from the M5 bench, 12-15): rally mode in desktop mode and zen,** untested so far.
+  Check first and report what each shows; design questions go to the watchman.
 
 ### M5 — The journey
 - **Voyage takes requests:** reserved movements through `_waiting` (voyage.gd:178), never
