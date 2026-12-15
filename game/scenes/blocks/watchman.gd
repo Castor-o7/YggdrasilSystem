@@ -174,10 +174,17 @@ func _draw() -> void:
 		if row.has("read_commit"):
 			reads += 1
 	var caps := "WAITING · %d READ" % reads if service else "RALLY DOWN"
-	# Three rows that never meet: the name, the numeral, the caps line.
-	_centred(font, "WATCHMAN", c + Vector2(0, -27), 8, Palette.dim(light, 0.5))
-	_centred(Palette.DISPLAY, count, c + Vector2(0, -2), 30, Palette.dim(light, 0.95 if service else 0.4))
-	_centred(font, caps, c + Vector2(0, 27), 8, Palette.dim(gold if service else Palette.color("alarm"), 0.8))
+	# Three rows that never meet: the name, the numeral, the caps line. While
+	# failing they rise, so the caps row ends above the rabbits' hop (YGG-29).
+	var rows_y := [-27.0, -2.0, 27.0]
+	if block.failing:
+		# Closer together and higher: the caps end above text_floor, the name
+		# stays inside the inner ring.
+		var caps_y := minf(27.0, block.text_floor() - 4.0)
+		rows_y = [caps_y - 42.0, caps_y - 20.0, caps_y]
+	_centred(font, "WATCHMAN", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
+	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if service else 0.4))
+	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if service else Palette.color("alarm"), 0.8))
 	# Under the disc.
 	var y := block.size.y + 14.0
 	for line in _lines(rows, service):

@@ -67,6 +67,7 @@ func _ready() -> void:
 	var lines: Array = dial._lines(dial._rows(), false)
 	_check(str(lines[-1][0]).begins_with("AS OF "), "the ghost register is dated: %s" % lines[-1][0])
 	_check(hull.ledger.head() > 0, "the ledger keeps its last head")
+	_check(w.text_floor() > 0.0 and w.text_floor() < 27.0, "failing: the text floor (%.1f) is above the calm caps row" % w.text_floor())
 	await _shot(dir, "service_down", headless)
 
 	# The feed itself fails: the hull says only that it is lost.

@@ -145,6 +145,14 @@ func _fit_content() -> void:
 	content.size = Vector2(side, side)
 
 
+## While failing, text inside the disc stays above this, measured from the
+## centre (YGG-29): the top of a rabbit at the height of its hop, with room.
+## An instrument with words in its disc raises them while it fails.
+func text_floor() -> float:
+	var r := _outer_radius() - INNER_INSET
+	return r * RABBITS.FLOOR - RABBITS.TALL * RABBITS.SIZE - RABBITS.HOP_HEIGHT - 3.0
+
+
 ## The radius of a ring of RINGS by its kind ("glyphs", "inscription",
 ## "arcs"), in this block's coordinates about its centre.
 func ring_radius(kind: String) -> float:

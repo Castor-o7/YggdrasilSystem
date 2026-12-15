@@ -11,6 +11,8 @@ const HOP_TIME := 0.45
 const HOP_HEIGHT := 16.0
 const HOP_LENGTH := 22.0
 const SIZE := 1.0                # scale of the drawing (about 14 px tall)
+const TALL := 14.0               # that height, for text_floor()
+const FLOOR := 0.72              # the floor's depth below centre, of the disc's radius
 const MULTIPLY := 60.0
 const MAX := 3
 const FADE := 1.0
@@ -42,7 +44,7 @@ func _new_rabbit() -> Array:
 ## little above its bottom.
 func _floor_half() -> float:
 	var r := disc.size.x * 0.5
-	var y := r * 0.72
+	var y := r * FLOOR
 	return sqrt(maxf(0.0, r * r - y * y)) - 6.0
 
 
@@ -85,7 +87,7 @@ func _process(dt: float) -> void:
 func _draw() -> void:
 	var c := disc.position + disc.size * 0.5
 	var r := disc.size.x * 0.5
-	var floor_y := c.y + r * 0.72
+	var floor_y := c.y + r * FLOOR
 	var light := Palette.color("light")
 	var a := 0.75 * _life
 	for rb in _rabbits:
