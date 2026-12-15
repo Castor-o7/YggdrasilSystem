@@ -55,6 +55,7 @@ func _ready() -> void:
 	_from_the_start()
 	_mid_rally()
 	_old_questions()
+	_helm()
 	print("bridge_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -127,3 +128,64 @@ func _old_questions() -> void:
 	w.bridge.set_on(false)
 	Rally.stop()
 	w.queue_free()
+
+
+func _events(list: Array) -> void:
+	var evs := []
+	for e in list:
+		var d: Dictionary = {"kind": e[0], "seq": 0}
+		if e.size() > 1:
+			d.merge(e[1])
+		evs.append(d)
+	Rally.ingest({"kind": "events", "events": evs})
+
+
+## The pilot's helm (YGG-20): a gear key mutes the bridge (main.gd _helm
+## turns Voyage off and shifts); backtick hands it back, and the ship
+## catches up in at most one movement.
+func _helm() -> void:
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage")
+	src.set_process(false)
+	src.seek(20.0)
+	v.bridge.set_on(true)
+	_run(null, v, 300, 0)
+	# A gear key: the pilot has the helm.
+	v.voyage.stop()
+	v.drive.shift(v.drive.NEBULA)
+	_events([["landed", {"story": "DSM-1", "commit": "a1"}], ["landed", {"story": "DSM-2", "commit": "a2"}],
+		["need_set"], ["need_cleared"], ["landed", {"story": "DSM-3", "commit": "a3"}]])
+	var muted := _run(null, v, 120, 300)
+	_check(muted.is_empty() and v.drive.gear == v.drive.NEBULA, "muted: the rally moves nothing while the pilot flies (%s)" % [muted])
+	# Backtick: one catch-up, the warp for all three landings.
+	v.voyage.start()
+	var back := _run(null, v, 900, 420)
+	var warps := back.filter(func(s): return s[1] == "warp")
+	var reserved := back.filter(func(s): return s[1] in ["gate", "squall", "arrival"])
+	_check(warps.size() == 1 and reserved.is_empty(), "backtick: one warp for the three landings, nothing else reserved (%s)" % [back])
+	_check(v.bridge.queue.idle(), "and nothing left owed")
+	# The operator still needed when the helm comes back: a hold, no second squall.
+	_events([["need_set"]])
+	_run(null, v, 40, 1320)
+	_check(v.voyage.holding(), "need set: squall, then the hold")
+	v.voyage.stop()
+	v.drive.shift(v.drive.RING)
+	_run(null, v, 60, 1360)
+	v.voyage.start()
+	var rehold := _run(null, v, 10, 1420)
+	_check(v.voyage.holding() and v.drive.gear == v.drive.ETHER and rehold.filter(func(s): return s[1] == "squall").is_empty(),
+		"backtick with the need standing: holding ether again, no second squall (%s)" % [rehold])
+	_events([["need_cleared"]])
+	_run(null, v, 5, 1430)
+	_check(not v.voyage.holding(), "the need cleared lets that hold go")
+	# The close while muted, with landings and a need: the arrival alone.
+	v.voyage.stop()
+	v.drive.shift(v.drive.CRUISE)
+	_events([["landed", {"story": "DSM-4"}], ["need_set"], ["rally_closed"]])
+	_run(null, v, 30, 1435)
+	v.voyage.start()
+	var home := _run(null, v, 120, 1465)
+	_check(home.size() == 2 and home[0][1] == "arrival" and v.voyage.moored(), "backtick after the close: the arrival alone, moored (%s)" % [home])
+	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()

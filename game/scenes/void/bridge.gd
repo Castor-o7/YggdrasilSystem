@@ -12,8 +12,11 @@ extends Node
 ## Between them Voyage flies its legs, with gate, warp, squall and the
 ## port call kept for the rally (Voyage.set_rally). The bridge never
 ## touches the drive, never cuts a sequence (Voyage refuses), and while the
-## pilot has the helm (Voyage off) it only listens. Rally mode turns Voyage
-## on with it. Every movement is logged with the rally's reason.
+## pilot has the helm (a gear key turns Voyage off) it only listens: the
+## queue keeps what the rally is. When backtick hands the helm back, the
+## ship catches up in at most one movement (RallyQueue.catch_up), YGG-20.
+## Rally mode turns Voyage on with it. Every movement is logged with the
+## rally's reason.
 ##
 ## Off, it is inert: not connected to Rally, not processing.
 
@@ -28,6 +31,8 @@ var queue := RallyQueue.new()
 ## Whether the rally's standing has been taken from a state line yet. An
 ## event before it counts as the standing (the rally opening, say).
 var _adopted := false
+## Whether Voyage had the helm at the last look: off is the pilot's.
+var _helm := true
 
 @onready var _voyage: Node = get_parent().get_node("Voyage")
 @onready var _drive: DriveScript = get_parent().get_node("Drive")
@@ -52,6 +57,7 @@ func set_on(want: bool) -> void:
 		print("bridge: on; the rally is the voyage")
 		if not _voyage.on:
 			_voyage.start()
+		_helm = true
 		_on_changed()
 	else:
 		Rally.event.disconnect(_on_event)
@@ -93,7 +99,13 @@ func _on_changed() -> void:
 
 func _process(dt: float) -> void:
 	clock += dt
-	if not _voyage.on or _voyage.busy():
+	if _voyage.on != _helm:
+		_helm = _voyage.on
+		if _helm:
+			print("bridge: the helm handed back; catching up: %s" % queue.catch_up(_voyage.holding()))
+		else:
+			print("bridge: the pilot has the helm; listening")
+	if not _helm or _voyage.busy():
 		return
 	var m := queue.next(clock, _voyage.moored(), _voyage.holding())
 	if m.is_empty():
@@ -101,5 +113,8 @@ func _process(dt: float) -> void:
 	if m.get("release", false):
 		_voyage.release(m["why"])
 		queue.taken(m, clock)
+	elif m.get("hold", false):
+		if _voyage.hold(m["why"]):
+			queue.taken(m, clock)
 	elif _voyage.request(int(m["gear"]), m["why"]):
 		queue.taken(m, clock)
