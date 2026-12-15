@@ -5,7 +5,9 @@ extends VBoxContainer
 ## In rally mode an inner line says how the link stands (04-journey, "The
 ## first 10 seconds"; YGG-17):
 ##   RALLY · LINKING        the feed started and the service not read yet
-##   RALLY 0xC · T+02:41    read: the open rally, hours:minutes since it opened
+##   RALLY 0xC · T+02:41    read: the open rally's number (the first word of
+##                          its name), hours:minutes since it opened,
+##                          whole days from 100 hours
 ##   RALLY · NONE OPEN      read, and no rally open
 ##   RALLY · NO LINK        the service down or out of reach
 ## A scripted rally says SIM after it, so it's never taken for the live one.
@@ -56,6 +58,13 @@ func _tick() -> void:
 			"no_link": Palette.dim(Palette.color("caution"), 0.8)}[link])
 
 
+## The rally's number: the first word of its name ("0xC Yggdrasil: the
+## rally bridge" is 0xC), cut to 6 so the line keeps to the disc.
+static func rally_number(name: String) -> String:
+	var words := name.strip_edges().split(" ", false)
+	return words[0].left(6) if not words.is_empty() else "?"
+
+
 ## "" out of rally mode, else linking, linked or no_link.
 static func link_state(r: Node) -> String:
 	if r.source() == null:
@@ -83,7 +92,8 @@ static func link_line(r: Node, now: float) -> String:
 				line = "RALLY · NONE OPEN"
 			else:
 				var mins := maxi(0, int((now * 1000.0 - float(rally.get("opened_at_ms", now * 1000.0))) / 60000.0))
-				line = "RALLY %s · T+%02d:%02d" % [str(rally.get("name", "")), mins / 60, mins % 60]
+				var since := "%02d:%02d" % [mins / 60, mins % 60] if mins < 100 * 60 else "%dd" % (mins / 1440)
+				line = "RALLY %s · T+%s" % [rally_number(str(rally.get("name", ""))), since]
 	if r.source().is_synthetic():
 		line += " · SIM"
 	return line

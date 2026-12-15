@@ -33,6 +33,14 @@ func _ready() -> void:
 		"rally": {"open": true, "name": "0xC", "projects": ["YGG"], "opened_at_ms": opened}, "teams": []})
 	_is("read, a rally open: its name and T+", CLOCK.link_line(Rally, now), "RALLY 0xC · T+02:41")
 	_is("T+ runs on the wall clock", CLOCK.link_line(Rally, now + 3600), "RALLY 0xC · T+03:41")
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true},
+		"rally": {"open": true, "name": "0xC Yggdrasil: the rally bridge", "opened_at_ms": opened}, "teams": []})
+	_is("the live name: its number only", CLOCK.link_line(Rally, now), "RALLY 0xC · T+02:41")
+	_is("an unnamed rally", CLOCK.rally_number(""), "?")
+	_is("a long first word is cut", CLOCK.rally_number("0x1234567 big"), "0x1234")
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true},
+		"rally": {"open": true, "name": "0xC", "opened_at_ms": int((now - 5 * 86400) * 1000)}, "teams": []})
+	_is("past 100 hours, whole days", CLOCK.link_line(Rally, now), "RALLY 0xC · T+5d")
 	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "rally": {"open": false}, "teams": []})
 	_is("read, none open", CLOCK.link_line(Rally, now), "RALLY · NONE OPEN")
 	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": false, "reason": "the service took too long to reply"}})
@@ -59,6 +67,14 @@ func _ready() -> void:
 	src.seek(50.0)
 	clock._tick()
 	_check("back after it (%s)" % clock.link_label.text, clock.link_label.text.begins_with("RALLY 0xC · T+"))
+	# The longest line must fit inside the disc's content.
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true},
+		"rally": {"open": true, "name": "0x1234567 Yggdrasil: the rally bridge",
+			"opened_at_ms": int((Time.get_unix_time_from_system() - 99 * 3600 - 3540) * 1000)}, "teams": []})
+	clock._tick()
+	var font: Font = clock.link_label.get_theme_font("font")
+	var wide := font.get_string_size(clock.link_label.text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+	_check("the widest line fits the 200 px disc with room (%s: %.0f px)" % [clock.link_label.text, wide], wide < 150.0)
 	Rally.stop()
 	clock._tick()
 	_check("hidden again once rally mode stops", not clock.link_label.visible)
