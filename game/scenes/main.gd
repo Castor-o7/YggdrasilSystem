@@ -11,7 +11,11 @@ extends Node2D
 ## beside the project, Q or Escape quits.
 ## H stows the HUD (the hull, its instruments, NERViewer with them) while
 ## the void flies on; T stows the tree; C stows the chrono alone, keeping
-## its slot, whatever H says. All three persist. ? or F1 shows the key
+## its slot, whatever H says. All three persist. R turns rally mode on or
+## off (docs/rally-bridge): the tree draws the rally's teams in place of
+## your apps, and the swap happens out of sight, on T's fade. `--rally`
+## starts in it, and `--rally-scripted <scenario>` plays a synthetic rally
+## (Rally.use_synthetic) for shots and development. ? or F1 shows the key
 ## card (scenes/hull/key_card.gd), the list of all of this; any key or a
 ## click on it puts it away.
 ## The number keys are the drive's gears: 1 to 5 states (idle, cruise,
@@ -67,6 +71,12 @@ var hud := true
 var garage := false
 var tree_shown := true
 var chrono_shown := true
+## Rally mode: the tree draws Rally, not Workspace. Persists like zen.
+var rally := false
+## A synthetic scenario from `--rally-scripted`, or "" for the live rally.
+var _rally_scenario := ""
+## The tree is fading out to change source; it fades back in once it has.
+var _swap_due := false
 const STOW := 0.8               # seconds to fade either away or back
 var _hud_alpha := 1.0
 var _tree_alpha := 1.0
@@ -144,6 +154,9 @@ func _ready() -> void:
 	Workspace.windows_moved.connect(_on_windows_moved)
 	hull.laid_out.connect(_update_passthrough)
 	_load_prefs()
+	_rally_args()
+	_start_rally()
+	tree.set_source(Rally if rally else Workspace)
 	if persist:
 		_hand.post(Desk.terminal_prepare)
 		Workspace.changed.connect(_on_workspace_changed)
@@ -557,6 +570,52 @@ func set_tree(on: bool) -> void:
 	_save_prefs()
 
 
+## Rally mode on or off. The tree fades out as T stows it, changes source
+## out of sight, and fades back in with the other source's branches
+## growing; a stowed tree just changes source. Workspace runs on beneath
+## either way: the frames, the cover and the NERViewer dock read it.
+func set_rally(on: bool) -> void:
+	if on == rally:
+		return
+	rally = on
+	_start_rally()
+	_swap_due = true
+	_save_prefs()
+
+
+## `--rally` starts in rally mode; `--rally-scripted <scenario>` too, on a
+## synthetic rally. Neither is saved unless R is pressed after.
+func _rally_args() -> void:
+	var args := OS.get_cmdline_user_args()
+	if "--rally" in args:
+		rally = true
+	var at := args.find("--rally-scripted")
+	if at >= 0:
+		rally = true
+		_rally_scenario = args[at + 1] if at + 1 < args.size() else "calm"
+
+
+## Rally runs only in rally mode: out of it, nothing reads the feed. The
+## live rally needs the yggrally helper (YGG-3); until there is one, the
+## mode shows no teams, and never a synthetic rally in their place.
+func _start_rally() -> void:
+	if not rally:
+		Rally.stop()
+	elif not _rally_scenario.is_empty():
+		Rally.use_synthetic(_rally_scenario)
+	elif Rally.has_method("use_helper"):
+		Rally.call("use_helper")
+
+
+## The source changes at the bottom of the fade, or at once while stowed.
+func _swap_tree(dt: float) -> void:
+	var want := 1.0 if tree_shown and not _swap_due else 0.0
+	_tree_alpha = move_toward(_tree_alpha, want, dt / STOW)
+	if _swap_due and _tree_alpha <= 0.0:
+		_swap_due = false
+		tree.set_source(Rally if rally else Workspace)
+
+
 ## The chrono alone: it fades like the HUD, keeps its slot, and gives its
 ## disc back to the desktop while it is away.
 func set_chrono(on: bool) -> void:
@@ -666,6 +725,7 @@ func _load_prefs() -> void:
 	fake_wallpaper = bool(cfg.get_value("look", "wallpaper", false))
 	hud = bool(cfg.get_value("look", "hud", true))
 	tree_shown = bool(cfg.get_value("look", "tree", true))
+	rally = bool(cfg.get_value("look", "rally", false))
 	_hud_alpha = 1.0 if hud else 0.0
 	_tree_alpha = 1.0 if tree_shown else 0.0
 	chrono_shown = bool(cfg.get_value("look", "chrono", true))
@@ -707,6 +767,7 @@ func _save_prefs() -> void:
 	cfg.set_value("look", "wallpaper", fake_wallpaper)
 	cfg.set_value("look", "hud", hud)
 	cfg.set_value("look", "tree", tree_shown)
+	cfg.set_value("look", "rally", rally)
 	cfg.set_value("look", "chrono", chrono_shown)
 	Zen.save_prefs(cfg, _seen)
 	# The layout as loaded, under the layout as it stands: a save before
@@ -730,7 +791,7 @@ func _process(dt: float) -> void:
 	_resweep(dt)
 	hull.modulate.a = _hud_alpha
 	hull.visible = _hud_alpha > 0.0
-	_tree_alpha = move_toward(_tree_alpha, 1.0 if tree_shown else 0.0, dt / STOW)
+	_swap_tree(dt)
 	tree.modulate.a = _tree_alpha
 	tree.visible = _tree_alpha > 0.0
 	if _chrono:
@@ -847,6 +908,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			set_garage(not garage)
 		KEY_T:
 			set_tree(not tree_shown)
+		KEY_R:
+			set_rally(not rally)
 		KEY_C:
 			set_chrono(not chrono_shown)
 		KEY_Q, KEY_ESCAPE:

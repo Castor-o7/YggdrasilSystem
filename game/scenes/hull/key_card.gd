@@ -21,6 +21,7 @@ const KEYS := {
 		[[KEY_H], "H", "stow or show the HUD"],
 		[[KEY_C], "C", "stow or show the chrono"],
 		[[KEY_T], "T", "stow or show the tree"],
+		[[KEY_R], "R", "rally mode: the tree draws the rally"],
 		[[KEY_Z], "Z", "zen on or off"],
 		[[KEY_B], "B", "desktop mode on or off"],
 		[[KEY_G], "G", "garage: drag the instruments"],
