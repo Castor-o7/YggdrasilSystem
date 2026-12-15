@@ -19,6 +19,14 @@ extends Node
 ## choose the next; any gear key takes the helm (Voyage ends, the gear
 ## runs). It does not survive a restart: boot is idle, drifting. Every
 ## choice is printed with its reason, so the log shows it think.
+##
+## Rally mode (docs/rally-bridge/04-journey.md, YGG-0 M5): the rally is the
+## voyage. The bridge asks for movements with request(), and they run
+## through `_waiting` like Voyage's own, so a settle moves the plan along
+## as ever. The movements that mean something are reserved for the rally:
+## Voyage never picks the gate or the warp as a passage, brews no squall
+## of its own, makes no port call, and once berthed it stays moored until
+## the rally asks it to cast off. A request never cuts a sequence.
 
 const LEG_MINUTES := [6.0, 9.0, 12.0]
 const PASSAGE_CHANCE := 0.6
@@ -28,16 +36,28 @@ const BERTH := [2.0, 3.0]          # minutes berthed
 ## The first leg begins this long after Voyage starts, if the ship is
 ## not mid-sequence (then it waits for the settle).
 const FIRST_LEG := 2.0
+## In rally mode the legs lean on the spine: cruise and ether, the quiet
+## stretches of a rally; nebula, ring and an idle drift now and then.
+const RALLY_LEG_WEIGHTS := {2: 4, 3: 3, 4: 1, 5: 1, 1: 1}
 
 const DriveScript := preload("res://scenes/void/drive.gd")
 
 var on := false
+## Rally mode: gate, warp, squall and the port call are the rally's.
+var rally := false
 
 @onready var _drive: DriveScript = get_parent().get_node("Drive")
 
 ## What we are waiting on: "" (a leg is running), "first", "passage",
-## "squall", "arrive", "berth", "depart".
+## "squall", "arrive", "berth", "depart"; in rally mode also "weather" (a
+## requested squall), "hold" (holding ether until released) and "moored"
+## (berthed until the rally asks us to cast off).
 var _waiting := ""
+## A release that came while the requested squall was still blowing.
+var _released := false
+## The leg a requested passage opens into (0: Voyage chooses). The rally's
+## gate and warp open into cruise, as the drive's own words say.
+var _then := 0
 var _leg_gear := 0
 var _leg_left := 0.0
 var _squall_in := -1.0        # seconds of leg left when the squall strikes, or -1
@@ -72,6 +92,11 @@ func start() -> void:
 		_waiting = "passage"
 		print("voyage: waiting for the %s to settle" % _drive.gear_name())
 	elif _drive.gear == _drive.IDLE and _drive.berthed:
+		if rally:
+			# A rally's port is its close: stay until the rally asks.
+			_waiting = "moored"
+			print("voyage: moored; the rally casts us off")
+			return
 		# Switched on in port: cast off first, or the port would simply
 		# vanish under the first leg (found in review, 2026-09-15).
 		_depart()
@@ -86,6 +111,7 @@ func stop() -> void:
 		return
 	on = false
 	_waiting = ""
+	_then = 0
 	print("voyage: helm taken")
 
 
@@ -93,6 +119,7 @@ func stop() -> void:
 func skip() -> void:
 	if not on:
 		return
+	_then = 0
 	match _waiting:
 		"", "first":
 			print("voyage: skip")
@@ -103,6 +130,11 @@ func skip() -> void:
 		"depart":
 			print("voyage: skip, leaving the departure")
 			_cast_off()
+		"moored":
+			print("voyage: skip refused, moored until the rally casts us off")
+		"hold":
+			print("voyage: skip, leaving the hold")
+			_next_leg()
 		_:
 			print("voyage: skip, leaving the %s" % _drive.gear_name())
 			_next_leg()
@@ -134,8 +166,9 @@ func _process(dt: float) -> void:
 ## A leg is over: a passage first, most of the time.
 func _end_leg() -> void:
 	if _rng.randf() < PASSAGE_CHANCE:
-		var passage := _pick({
-			_drive.GATE: 3, _drive.WARP: 2, _drive.DEBRIS: 3, _drive.SHIP: 2}, _last_passage)
+		var weights := {_drive.DEBRIS: 3, _drive.SHIP: 2} if rally else {
+			_drive.GATE: 3, _drive.WARP: 2, _drive.DEBRIS: 3, _drive.SHIP: 2}
+		var passage := _pick(weights, _last_passage)
 		_last_passage = passage
 		_waiting = "passage"
 		print("voyage: passage, the %s" % _drive.GEARS[passage]["name"])
@@ -147,28 +180,37 @@ func _end_leg() -> void:
 ## The next leg: a port call when it is time, otherwise a state held for
 ## a while, with the weather decided now.
 func _next_leg() -> void:
-	if _under_way >= _port_at:
+	if not rally and _under_way >= _port_at:
 		_waiting = "arrive"
 		print("voyage: port call after %d min under way" % int(_under_way / 60.0))
 		_drive.shift(_drive.ARRIVE)
 		return
-	_leg_gear = _pick({
-		_drive.CRUISE: 4, _drive.ETHER: 3, _drive.NEBULA: 2, _drive.RING: 2, _drive.IDLE: 1}, _leg_gear)
+	var weights := RALLY_LEG_WEIGHTS if rally else {
+		_drive.CRUISE: 4, _drive.ETHER: 3, _drive.NEBULA: 2, _drive.RING: 2, _drive.IDLE: 1}
+	_begin_leg(_pick(weights, _leg_gear), "")
+
+
+## A leg in `gear`, its length chosen now, and the weather with it (never
+## in rally mode: there a squall means the operator is needed).
+func _begin_leg(gear: int, why: String) -> void:
+	_leg_gear = gear
 	var minutes: float = LEG_MINUTES[_rng.randi_range(0, LEG_MINUTES.size() - 1)]
 	_leg_left = minutes * 60.0
 	_squall_in = -1.0
 	var note := ""
-	if _leg_gear == _drive.ETHER and _rng.randf() < SQUALL_CHANCE:
+	if not rally and _leg_gear == _drive.ETHER and _rng.randf() < SQUALL_CHANCE:
 		_squall_in = _leg_left * _rng.randf_range(1.0 / 3.0, 2.0 / 3.0)
 		note = ", squall at %d:%02d" % [int((_leg_left - _squall_in) / 60.0), int(_leg_left - _squall_in) % 60]
+	if not why.is_empty():
+		note += " (%s)" % why
 	_waiting = ""
 	print("voyage: leg, %s for %d min%s" % [_drive.GEARS[_leg_gear]["name"], int(minutes), note])
 	_drive.shift(_leg_gear)
 
 
-func _depart() -> void:
+func _depart(why := "") -> void:
 	_waiting = "depart"
-	print("voyage: casting off")
+	print("voyage: casting off%s" % ("" if why.is_empty() else " (%s)" % why))
 	_drive.shift(_drive.DEPART)
 
 
@@ -179,17 +221,39 @@ func _on_shifted(gear: int) -> void:
 		return
 	match _waiting:
 		"passage":
-			_next_leg()
+			if _then != 0:
+				var then := _then
+				_then = 0
+				_begin_leg(then, "after the passage")
+			else:
+				_next_leg()
 		"squall":
 			_waiting = ""
 			print("voyage: weather cleared, %d min of ether left" % int(_leg_left / 60.0))
 		"arrive":
 			if gear == _drive.IDLE and _drive.berthed:
-				_waiting = "berth"
-				_berth_left = _rng.randf_range(BERTH[0], BERTH[1]) * 60.0
-				print("voyage: berthed for %d:%02d" % [int(_berth_left / 60.0), int(_berth_left) % 60])
+				if rally:
+					_waiting = "moored"
+					print("voyage: berthed; moored until the rally casts us off")
+				else:
+					_berth()
 		"depart":
 			_cast_off()
+		"weather":
+			# The requested squall has cleared into ether: hold it there.
+			if _released:
+				_released = false
+				print("voyage: weather cleared, and the hold already released")
+				_next_leg()
+			else:
+				_waiting = "hold"
+				print("voyage: weather cleared; holding ether")
+
+
+func _berth() -> void:
+	_waiting = "berth"
+	_berth_left = _rng.randf_range(BERTH[0], BERTH[1]) * 60.0
+	print("voyage: berthed for %d:%02d" % [int(_berth_left / 60.0), int(_berth_left) % 60])
 
 
 ## Clear of the port: the count to the next port call starts over, then
@@ -216,3 +280,93 @@ func _pick(weights: Dictionary, avoid: int) -> int:
 		if r <= 0:
 			return g
 	return weights.keys()[0]
+
+
+# --- Rally mode --------------------------------------------------------------
+
+## Rally mode on or off. Off, a mooring becomes an ordinary berth and a
+## hold becomes the next leg, so Voyage carries on as it always has.
+func set_rally(want: bool) -> void:
+	if want == rally:
+		return
+	rally = want
+	print("voyage: rally mode %s" % ("on" if rally else "off"))
+	if rally:
+		_squall_in = -1.0
+		return
+	match _waiting:
+		"moored":
+			_berth()
+		"hold":
+			_next_leg()
+		"weather":
+			_released = true
+
+
+## Whether a request now would have to wait: a sequence is running, or
+## Voyage is waiting on one it started.
+func busy() -> bool:
+	return _drive.is_sequence() or _waiting in ["passage", "squall", "arrive", "depart", "weather"]
+
+
+## Whether the ship is moored in port (a rally's close).
+func moored() -> bool:
+	return on and _waiting == "moored"
+
+
+## Whether Voyage is holding ether for the rally, or brewing toward it.
+func holding() -> bool:
+	return on and _waiting in ["weather", "hold"]
+
+
+## The rally asks for a movement, with its reason for the log. Runs it
+## through `_waiting` as Voyage's own movements run, so its settle moves
+## the plan along. Refused (false) when Voyage is off (the pilot has the
+## helm), while busy (a request never cuts a sequence), or when it makes
+## no sense from here: a passage or a leg while moored, a departure when
+## not berthed. The caller keeps it and asks again.
+##   a passage (gate, warp, debris, great ship): runs, then the next leg;
+##   arrival: runs, then moored in rally mode, else an ordinary berth;
+##   departure: from a berth only, then the next leg;
+##   squall: the weather, then a hold in ether until release();
+##   a state (1 to 5): a leg in that state, its length chosen as ever.
+func request(gear: int, why: String) -> bool:
+	if not on or busy() or not _drive.GEARS.has(gear):
+		return false
+	var in_port: bool = _drive.gear == _drive.IDLE and _drive.berthed
+	if in_port and gear != _drive.DEPART:
+		return false
+	_released = false
+	match gear:
+		_drive.GATE, _drive.WARP, _drive.DEBRIS, _drive.SHIP:
+			_waiting = "passage"
+			_then = _drive.CRUISE if gear in [_drive.GATE, _drive.WARP] else 0
+			print("voyage: passage, the %s (%s)" % [_drive.GEARS[gear]["name"], why])
+			_drive.shift(gear)
+		_drive.ARRIVE:
+			_waiting = "arrive"
+			print("voyage: port call (%s)" % why)
+			_drive.shift(gear)
+		_drive.DEPART:
+			if not in_port:
+				return false
+			_depart(why)
+		_drive.SQUALL:
+			_waiting = "weather"
+			print("voyage: weather, a squall (%s)" % why)
+			_drive.shift(gear)
+		_:
+			_begin_leg(gear, why)
+	return true
+
+
+## The rally lets go of the hold: the next leg, now, or when the squall
+## has cleared if it is still blowing. Nothing to release, nothing done.
+func release(why: String) -> void:
+	match _waiting:
+		"hold":
+			print("voyage: hold released (%s)" % why)
+			_next_leg()
+		"weather":
+			_released = true
+			print("voyage: hold released while the squall blows (%s)" % why)

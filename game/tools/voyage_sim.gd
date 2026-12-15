@@ -64,4 +64,91 @@ func _ready() -> void:
 		drive._process(1.0)
 	voyage.start()
 	print("sim: voyage on from a berth -> %s (%s)" % [drive.gear_name(), "casts off" if drive.gear == drive.DEPART else "SKIPS THE PORT"])
-	get_tree().quit()
+	var fails := _rally(drive, voyage)
+	print("sim: rally mode %s" % ("OK" if fails == 0 else "%d FAILURES" % fails))
+	get_tree().quit(1 if fails > 0 else 0)
+
+
+func _run(drive, voyage, seconds: int) -> Array:
+	var shifts: Array = []
+	var last: int = drive.gear
+	for i in seconds:
+		drive._process(1.0)
+		voyage._process(1.0)
+		if drive.gear != last:
+			shifts.append(drive.gear)
+			last = drive.gear
+	return shifts
+
+
+func _check(ok: bool, what: String) -> int:
+	print("sim: rally  %s  %s" % ["ok  " if ok else "FAIL", what])
+	return 0 if ok else 1
+
+
+## Rally mode (YGG-11): eight hours with no rally events must never choose
+## a reserved movement, and requests must run through Voyage's plan.
+func _rally(drive, voyage) -> int:
+	var f := 0
+	voyage.stop()
+	drive.shift(drive.DEPART)
+	_run(drive, voyage, 30)
+	voyage.set_rally(true)
+	voyage.start()
+	var shifts := _run(drive, voyage, 8 * 3600)
+	var reserved := shifts.filter(func(g): return g in [drive.GATE, drive.WARP, drive.SQUALL, drive.ARRIVE])
+	f += _check(reserved.is_empty(), "8 h with no events: %d shifts, none reserved (%s)" % [shifts.size(), reserved])
+	# A request waits on a running sequence, never cuts it.
+	voyage.request(drive.DEBRIS, "sim")
+	f += _check(not voyage.request(drive.WARP, "sim: mid-sequence"), "a request mid-sequence is refused")
+	f += _check(drive.gear == drive.DEBRIS, "the debris still runs")
+	_run(drive, voyage, 40)
+	f += _check(not drive.is_sequence() and voyage._waiting == "", "the debris settles into a leg (%s)" % drive.gear_name())
+	# The warp, as a landing would ask it.
+	f += _check(voyage.request(drive.WARP, "sim: landed"), "warp requested")
+	_run(drive, voyage, 12)
+	f += _check(drive.gear == drive.CRUISE and voyage._waiting == "", "warp opens into a cruise leg (%s)" % drive.gear_name())
+	# Operator needed: the squall, then a hold in ether that outlasts a leg.
+	f += _check(voyage.request(drive.SQUALL, "sim: need set"), "squall requested")
+	_run(drive, voyage, 30)
+	f += _check(drive.gear == drive.ETHER and voyage.holding(), "the squall clears into an ether hold")
+	_run(drive, voyage, 20 * 60)
+	f += _check(drive.gear == drive.ETHER and voyage.holding(), "still holding ether 20 min on")
+	voyage.release("sim: need cleared")
+	f += _check(not voyage.holding() and voyage._waiting == "", "released into a leg (%s)" % drive.gear_name())
+	# Released while the squall still blows: the squall plays out, no hold.
+	voyage.request(drive.SQUALL, "sim: need set")
+	_run(drive, voyage, 5)
+	voyage.release("sim: need cleared early")
+	_run(drive, voyage, 30)
+	f += _check(not voyage.holding() and voyage._waiting == "", "an early release goes straight to a leg (%s)" % drive.gear_name())
+	# The close: arrival, then moored for good; tilde and backtick don't cast off.
+	f += _check(voyage.request(drive.ARRIVE, "sim: rally closed"), "arrival requested")
+	_run(drive, voyage, 60)
+	f += _check(drive.berthed and voyage.moored(), "berthed and moored")
+	_run(drive, voyage, 3 * 3600)
+	f += _check(drive.berthed and voyage.moored(), "still moored 3 h on")
+	voyage.skip()
+	f += _check(drive.berthed, "tilde leaves the mooring alone")
+	voyage.stop()
+	voyage.start()
+	f += _check(drive.berthed and voyage.moored(), "backtick in port stays moored")
+	f += _check(not voyage.request(drive.GATE, "sim"), "no gate from the berth")
+	# The next rally opens: cast off, then the gate.
+	f += _check(voyage.request(drive.DEPART, "sim: rally opened"), "departure requested")
+	_run(drive, voyage, 25)
+	f += _check(not drive.berthed and voyage._waiting == "", "cast off into a leg (%s)" % drive.gear_name())
+	f += _check(voyage.request(drive.GATE, "sim: rally opened"), "gate requested")
+	_run(drive, voyage, 30)
+	f += _check(drive.gear == drive.CRUISE and voyage._waiting == "", "the gate opens into a cruise leg (%s)" % drive.gear_name())
+	# The pilot's helm: off, requests are refused.
+	voyage.stop()
+	f += _check(not voyage.request(drive.WARP, "sim"), "a request with the helm taken is refused")
+	# Rally mode off while moored: an ordinary berth that casts off by itself.
+	voyage.start()
+	voyage.request(drive.ARRIVE, "sim")
+	_run(drive, voyage, 60)
+	voyage.set_rally(false)
+	_run(drive, voyage, 4 * 60)
+	f += _check(not drive.berthed, "rally off in port: Voyage casts off by itself")
+	return f

@@ -284,6 +284,20 @@ The grammar, with cruise as the spine:
 - Course corrections from the frontmost app work as ever: Voyage steers
   the gearbox, not the bow.
 
+In rally mode (docs/rally-bridge/04-journey.md) the rally is the voyage.
+The bridge asks for movements with `request(gear, why)`, and they run
+through Voyage's plan like its own: a request is refused while Voyage is
+off (the pilot has the helm) or busy (it never cuts a sequence), and the
+caller asks again. Gate, warp, squall and the port call are the rally's,
+so Voyage never picks them; its passages are debris and the great ship,
+and its legs lean on cruise (4) and ether (3), with nebula, ring and an
+idle drift at 1 each. A requested gate or warp opens into a cruise leg. A
+requested squall clears into ether and holds there until `release()`.
+An arrival moors the ship: it stays berthed, through tilde and backtick,
+until the rally asks for the departure. Rally mode off turns a mooring
+into an ordinary berth and a hold into the next leg. `tools/voyage_sim`
+checks all of this after its eight hours (YGG-11).
+
 Nothing is drawn for it. Every choice is printed with its reason
 (`voyage: leg, ether for 9 min, squall at 4:12`), so the log shows it
 think. If Voyage is switched on mid-sequence it waits for the settle;
