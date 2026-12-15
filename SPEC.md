@@ -489,11 +489,34 @@ text.
     {"kind":"records", "after":N, "records":[{"seq", "at_ms", "change", "story", "team", "commit"?}]}
     {"kind":"events", "events":[{"kind":"rally_opened"|"rally_closed"|"landed"|"need_set"|"need_cleared", "seq", ...}]}
     {"kind":"events", "backlog":true, "from", "to", "counts":{"landed", "rally_opened", "rally_closed"},
-     "latest":{"landed":{"story", "commit"}}, "need":{"was", "now"}}
+     "latest":{"landed":{"story", "commit"}}, "need":{"was", "now"}, "truncated"?:true}
 
 A team's `session` is missing while Marshal is down. Its `story` and
 claim are missing while it holds no claim. `lamplighter` follows the
 lamplighter's report, whose shape is still to be agreed with that lane.
+
+**Events and the backlog** (YGG-13):
+- `rally_opened` and `rally_closed` come from `open_rally` and
+  `close_rally` records.
+- `landed` comes from a `merge` record. A landing not recorded with
+  `rally merge` isn't seen.
+- `need_set` and `need_cleared` come from the operator's inbox crossing
+  0. The first read is a baseline and sends nothing.
+
+A gap in the feed (the service unreachable, or a respawn, which the
+cockpit starts with `--after <the last head it saw>`) never comes as
+events one by one. The missed records still reach the ticker. Then ONE
+backlog line follows, with the gap's seqs (`from`, `to`), counts of each
+kind of event, the latest landing, and the inbox's need before and after.
+`was` is null after a respawn, which can't know it. `truncated` means
+the gap was longer than one probe pages through (1,000 records).
+
+**The stall window** adapts (Josh, 2026-12-15). It's the mean of the
+last 20 gaps between consecutive records by one team on one story of the
+open rally, clamped to 15–60 min, and 30 min until 5 such gaps exist.
+`rally stalls` is given it as `--quiet-after`, and the state line's
+`stalls.window_ms` and `window_from` ("mean of n gaps" or "default") say
+what was used.
 
 **The helper** (`helper/yggrally.py`, installed as `bin/yggrally` by
 `helper/build.sh`, whose smoke test is `--once`) is Python's standard
@@ -515,7 +538,7 @@ Upstream `marshal-shim` 0.60 has no `roster`, and Rally reads Marshal
 itself (RAL-199) without printing it. Until one of them prints a roster,
 the live feed reports Marshal down with that reason, and teams carry no
 `session`. The helper leaves between any two steps once its parent has
-gone. `HelperRallySource` respawns it 2 s apart and doubling, five
+gone or its stdout has closed. `HelperRallySource` respawns it 2 s apart and doubling, five
 times. `Rally.use_helper()` starts it. `helper/test_yggrally.py` runs it
 against a fake pinned service, and `tools/rally_helper_probe.tscn` runs
 it end to end.

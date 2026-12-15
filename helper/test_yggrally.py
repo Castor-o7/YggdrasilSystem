@@ -285,6 +285,117 @@ class ProbeTests(Fixture):
 		self.assertEqual(f.probe(), [])
 
 
+class EventTests(Fixture):
+	def setUp(self):
+		super().setUp()
+		self.records = list(RECORDS)
+		self.routes = routes(self.records)
+		self.svc = FakeService(self.routes)
+
+	def test_events_from_records_and_the_inbox(self):
+		f = self.feed(self.svc, self.roster_cmd(fail="x"))
+		f.state(True)
+		self.assertIsNone(f.take_events(), "the first read is a baseline, not news")
+		self.records.append(record(101, "merge", "deft-pelican", commit="fec64ee0123456789"))
+		self.records.append(record(102, "close_rally", "watchman", story=""))
+		self.routes["/v1/inbox"] = {"open": 0, "urgent": 0}
+		self.assertEqual(len(f.probe()), 2)
+		f.state(False)
+		ev = f.take_events()
+		self.assertEqual([e["kind"] for e in ev["events"]], ["landed", "rally_closed", "need_cleared"])
+		self.assertEqual(ev["events"][0], {"kind": "landed", "seq": 101, "story": "YGG-1",
+			"commit": "fec64ee01234", "team": "deft-pelican"})
+		self.assertEqual(ev["events"][1]["rally"], "0xC")
+		self.assertIsNone(f.take_events())
+		self.routes["/v1/inbox"] = {"open": 2, "urgent": 1}
+		f.state(False)
+		self.assertEqual([e["kind"] for e in f.take_events()["events"]], ["need_set"])
+
+	def test_an_outage_is_one_backlog_line(self):
+		f = self.feed(self.svc, self.roster_cmd(fail="x"))
+		f.state(True)                      # inbox has 3: need was true
+		good = f.service.pairing
+		f.service.pairing = ("127.0.0.1:1", good[1], good[2])   # down
+		d = f.state(False)
+		self.assertFalse(d["service"]["up"])
+		self.assertIsNotNone(f.gap)
+		for seq, change in [(101, "merge"), (102, "merge"), (103, "open_rally"), (104, "claim")]:
+			self.records.append(record(seq, change, "deft-pelican", commit="c%d" % seq))
+		self.routes["/v1/inbox"] = {"open": 0, "urgent": 0}
+		f.service.pairing = good           # back
+		self.assertEqual([r["seq"] for r in f.probe()], [101, 102, 103, 104], "the missed records reach the ticker")
+		self.assertIsNone(f.take_events(), "nothing one by one while the gap is open")
+		f.state(False)
+		b = f.take_events()
+		self.assertEqual(b["kind"], "events")
+		self.assertTrue(b["backlog"])
+		self.assertEqual((b["from"], b["to"]), (100, 104))
+		self.assertEqual(b["counts"], {"landed": 2, "rally_opened": 1, "rally_closed": 0})
+		self.assertEqual(b["latest"]["landed"]["commit"], "c102")
+		self.assertEqual(b["need"], {"was": True, "now": False})
+		self.assertNotIn("events", b)
+		self.assertIsNone(f.take_events(), "one line, once")
+		self.records.append(record(105, "merge", "deft-pelican", commit="c105"))
+		f.probe()
+		self.assertEqual([e["kind"] for e in f.take_events()["events"]], ["landed"], "events again after")
+
+	def test_after_n_on_respawn(self):
+		f = self.feed(self.svc, self.roster_cmd(fail="x"), after=97)
+		f.gap = f._open_gap(97, None)
+		f.state(True)
+		self.assertEqual([r["seq"] for r in f.unsent], [98, 99], "the ticker's kinds after 97")
+		b = f.take_events()
+		self.assertTrue(b["backlog"])
+		self.assertEqual((b["from"], b["to"]), (97, 100))
+		self.assertEqual(b["need"], {"was": None, "now": True})
+
+	def test_loop_sends_the_backlog_for_after(self):
+		self.records.append(record(101, "merge", "deft-pelican", commit="c101"))
+		p = subprocess.Popen([sys.executable, "-I", os.path.join(HERE, "yggrally.py"), "--after", "99",
+			"--config", self.svc.pairing(), "--roster", self.roster_cmd(fail="x"), "--rally", "/nonexistent"],
+			stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+		lines = [json.loads(p.stdout.readline()) for _ in range(3)]
+		p.stdout.close()
+		p.wait(timeout=10)
+		self.assertEqual([l["kind"] for l in lines], ["state", "records", "events"])
+		self.assertEqual([r["seq"] for r in lines[1]["records"]], [101])
+		self.assertEqual(lines[2]["counts"]["landed"], 1)
+
+
+class WindowTests(Fixture):
+	def feed_with(self, gaps_min, story="YGG-1"):
+		f = yggrally.Feed(yggrally.parse_args([]))
+		f.projects = ["YGG"]
+		at = 0
+		f.trail.append((at, "t", story))
+		for g in gaps_min:
+			at += g * 60000
+			f.trail.append((at, "t", story))
+		return f
+
+	def test_default_until_five_gaps(self):
+		self.assertEqual(self.feed_with([20, 20, 20, 20]).window(), (30 * 60000, "default"))
+
+	def test_mean_clamped(self):
+		self.assertEqual(self.feed_with([20, 30, 40, 50, 60]).window(), (40 * 60000, "mean of 5 gaps"))
+		self.assertEqual(self.feed_with([1] * 8).window(), (15 * 60000, "mean of 8 gaps"))
+		self.assertEqual(self.feed_with([300] * 6).window(), (60 * 60000, "mean of 6 gaps"))
+
+	def test_last_twenty_gaps_only_in_the_rally(self):
+		f = self.feed_with([60] * 10 + [20] * 20)
+		self.assertEqual(f.window(), (20 * 60000, "mean of 20 gaps"))
+		self.assertEqual(self.feed_with([20] * 6, story="DSM-1").window(), (30 * 60000, "default"),
+			"other projects' records don't count")
+
+	def test_gaps_are_per_team_and_story(self):
+		f = yggrally.Feed(yggrally.parse_args([]))
+		f.projects = ["YGG"]
+		for i in range(6):   # two teams interleaved: no gap between them counts
+			f.trail.append((i * 60000, "a", "YGG-1"))
+			f.trail.append((i * 60000 + 1000, "b", "YGG-2"))
+		self.assertEqual(f.window(), (15 * 60000, "mean of 10 gaps"))
+
+
 class LamplighterTests(Fixture):
 	def test_report_passes_through_and_goes_stale(self):
 		path = os.path.join(self.tmp, "lamp.json")

@@ -8,7 +8,9 @@ extends RallySource
 ## A helper that exits is reported as failed (Rally ghosts the teams) and
 ## respawned, 2 s apart and doubling, RESPAWN_TRIES times in a row; one that
 ## has run RESPAWN_SETTLED seconds has earned a fresh count. A helper that
-## is missing fails once and is not retried.
+## is missing fails once and is not retried. A respawned helper is given
+## `--after <the last head seen>`, so what the gap hid arrives as one
+## backlog line (YGG-13), never as a burst of events.
 
 const HELPER := "res://bin/yggrally"
 const RESPAWN_TRIES := 5
@@ -25,6 +27,9 @@ var _running := false
 var _stopped := true
 var _respawns := 0
 var _spawned_at := 0.0
+var _head := -1             # the newest record seq any line carried
+## The arguments the helper was last started with (the probe reads them).
+var last_args: PackedStringArray = []
 
 
 func source_name() -> String:
@@ -47,6 +52,9 @@ func start() -> void:
 		return
 	var args := PackedStringArray(["--interval", str(interval), "--probe", str(probe)])
 	args.append_array(extra_args)
+	if _head >= 0:
+		args.append_array(["--after", str(_head)])
+	last_args = args
 	_proc = OS.execute_with_pipe(path, args)
 	if _proc.is_empty():
 		failed.emit("the rally helper could not be started")
@@ -79,7 +87,19 @@ func _on_line(text: String) -> void:
 	if d is Dictionary:
 		if Time.get_ticks_msec() / 1000.0 - _spawned_at >= RESPAWN_SETTLED:
 			_respawns = 0
+		_note_head(d)
 		line.emit(d)
+
+
+func _note_head(d: Dictionary) -> void:
+	var ledger = d.get("ledger")
+	if ledger is Dictionary:
+		_head = maxi(_head, int(ledger.get("head", -1)))
+	for r in d.get("records", []):
+		if r is Dictionary:
+			_head = maxi(_head, int(r.get("seq", -1)))
+	if d.has("to"):
+		_head = maxi(_head, int(d["to"]))
 
 
 func _on_closed() -> void:

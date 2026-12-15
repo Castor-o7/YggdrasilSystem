@@ -31,7 +31,18 @@
 # Each source fails alone and says why: a down service gives a state line
 # with {"service": {"up": false, "reason": ...}} and the rest still read.
 #
-#   yggrally [--interval 30] [--probe 10] [--once] [--config PATH]
+# Events (YGG-13), on "events" lines: rally_opened and rally_closed (open_rally
+# and close_rally records), landed (a merge record), need_set and need_cleared
+# (the operator's inbox crossing 0). After an outage, or from --after N on a
+# respawn, everything missed comes as ONE backlog line of coalesced counts,
+# never as events one by one.
+#
+# The stall window adapts (Josh, 2026-12-15): the mean of the last 20 gaps
+# between consecutive records by one team on one story of the open rally,
+# clamped to 15-60 min, and 30 min until 5 gaps exist. It is what `rally
+# stalls --quiet-after` is given, and the state line says which it used.
+#
+#   yggrally [--interval 30] [--probe 10] [--once] [--after N] [--config PATH]
 #            [--rally BIN] [--roster CMD,CMD] [--lamplighter FILE]
 #
 # Python 3 standard library only.
@@ -40,19 +51,26 @@ import hashlib
 import hmac
 import json
 import os
+import select
 import socket
 import ssl
 import subprocess
 import sys
 import time
 import urllib.parse
+from collections import deque
 
 READ_TIMEOUT = 15.0        # each connect or read step, as Rally's client
 REQUEST_DEADLINE = 30.0    # a whole request
 MAX_REPLY = 16 * 1024 * 1024
 EXPORT_PAGES = 5           # pages of 200 records read in one probe at most
 SEED_RECORDS = 600         # records read at start, for each team's last record
-STALL_WINDOW_MS = 30 * 60 * 1000   # the default; YGG-4 makes it adapt
+STALL_WINDOW_MS = 30 * 60 * 1000   # until GAPS_NEEDED gaps exist
+STALL_WINDOW_MIN = 15 * 60 * 1000
+STALL_WINDOW_MAX = 60 * 60 * 1000
+GAPS_KEPT = 20
+GAPS_NEEDED = 5
+TRAIL_KEPT = 5000          # recent (at, team, story), for the gaps
 TICKER = {"open_rally", "close_rally", "claim", "submit", "verify", "send_back",
           "merge", "operator_item", "close_item"}
 
@@ -202,18 +220,46 @@ class Feed:
 		self.roadmaps = None
 		self.service_down_since = None
 		self.marshal_down_since = None
+		self.projects = []         # the open rally's, as last read
+		self.rally_name = ""
+		self.trail = deque(maxlen=TRAIL_KEPT)
+		self.need = None           # the inbox had items, as last read; None before
+		self.events = []           # events waiting for the next "events" line
+		# A gap in what was read: set by an outage, or by --after N. The next
+		# probe's records are counted into it, and the state read after that
+		# closes it with the inbox's need, as one backlog line.
+		self.gap = None
+		self.backlog = None        # a closed gap, ready to send
+		self.unsent = []           # ticker records a state read's own probe found
+		if opts.get("after") is not None:
+			self.gap = self._open_gap(int(opts["after"]), None)
 
-	# The ledger's tail. Returns the new records' bodies, oldest first.
+	@staticmethod
+	def _open_gap(after, need_was):
+		return {"from": after, "need_was": need_was, "counts": {"landed": 0, "rally_opened": 0, "rally_closed": 0},
+			"latest": {}, "truncated": False}
+
+	def lost(self):
+		"""The service couldn't be read: what's missed from here is a backlog."""
+		if self.gap is None and self.head is not None:
+			self.gap = self._open_gap(self.head, self.need)
+
+	# The ledger's tail. Returns the new ticker records, oldest first. The
+	# first read only learns the recent past (each team's last record, the
+	# gaps), unless --after N asked for what came after N.
 	def probe(self):
-		after = self.head
-		if after is None:
+		if self.head is None:
 			top = self.service.get("/v1/export?after=%d" % (2 ** 62))
-			after = max(0, int(top["head"]["seq"]) - SEED_RECORDS)
-			seeding = True
+			head = int(top["head"]["seq"])
+			known = self.gap["from"] if self.gap is not None else head
+			after = max(0, min(known, head) - SEED_RECORDS)
+			pages = EXPORT_PAGES + SEED_RECORDS // 200
 		else:
-			seeding = False
+			known = after = self.head
+			pages = EXPORT_PAGES
 		fresh = []
-		for _ in range(EXPORT_PAGES if not seeding else EXPORT_PAGES + SEED_RECORDS // 200):
+		head = after
+		for _ in range(pages):
 			page = self.service.get("/v1/export?after=%d" % after)
 			for row in page.get("records", []):
 				seq = int(row["seq"])
@@ -221,16 +267,64 @@ class Feed:
 					rec = json.loads(row["record"])
 				except (ValueError, KeyError, TypeError):
 					continue
-				fresh.append(self._note(seq, rec))
+				r = self._note(seq, rec)
+				if seq > known:
+					fresh.append(r)
 				after = seq
 			head = int(page["head"]["seq"])
 			if after >= head or not page.get("records"):
-				after = max(after, head)
 				break
-		self.head = after
-		if seeding:
-			return []
-		return [r for r in fresh if r["change"] in TICKER]
+		if after < head and self.gap is not None:
+			self.gap["truncated"] = True   # too far behind to page through
+		self.head = max(after, head)
+		ticker = [r for r in fresh if r["change"] in TICKER]
+		for r in ticker:
+			self._event_of(r)
+		return ticker
+
+	def _event_of(self, r):
+		kind = {"merge": "landed", "open_rally": "rally_opened", "close_rally": "rally_closed"}.get(r["change"])
+		if not kind:
+			return
+		if self.gap is not None:
+			self.gap["counts"][kind] += 1
+			if kind == "landed":
+				self.gap["latest"]["landed"] = {"story": r["story"], "commit": r.get("commit", "")}
+			return
+		e = {"kind": kind, "seq": r["seq"]}
+		if kind == "landed":
+			e.update({"story": r["story"], "commit": r.get("commit", ""), "team": r["team"]})
+		else:
+			e["rally"] = r.get("name") or self.rally_name
+		self.events.append(e)
+
+	def take_events(self):
+		"""The next "events" line, or None: a closed backlog, else the events."""
+		if self.backlog is not None:
+			b, self.backlog = self.backlog, None
+			self.events = []
+			return b
+		if not self.events:
+			return None
+		out, self.events = self.events, []
+		return {"t": time.time(), "kind": "events", "events": out}
+
+	def window(self):
+		"""The stall window, ms, and what it came from."""
+		by = {}
+		for at, team, story in self.trail:
+			if any(story.startswith(p + "-") for p in self.projects):
+				by.setdefault((team, story), []).append(at)
+		gaps = []
+		for ats in by.values():
+			ats.sort()
+			gaps += [(b, b - a) for a, b in zip(ats, ats[1:]) if b > a]
+		gaps.sort()
+		gaps = [g for _, g in gaps[-GAPS_KEPT:]]
+		if len(gaps) < GAPS_NEEDED:
+			return STALL_WINDOW_MS, "default"
+		mean = sum(gaps) / len(gaps)
+		return int(min(STALL_WINDOW_MAX, max(STALL_WINDOW_MIN, mean))), "mean of %d gaps" % len(gaps)
 
 	def _note(self, seq, rec):
 		body = rec.get("body") or {}
@@ -241,10 +335,14 @@ class Feed:
 		if team:
 			self.last_record[team] = max(at, self.last_record.get(team, 0))
 			self.first_record.setdefault(team, at)
+			if body.get("story"):
+				self.trail.append((at, team, str(body["story"])))
 		out = {"seq": seq, "at_ms": at, "change": str(body.get("change", "")),
 			"story": str(body.get("story", "")), "team": team}
 		if body.get("commit"):
 			out["commit"] = str(body["commit"])[:12]
+		if body.get("change") == "open_rally" and body.get("name"):
+			out["name"] = str(body["name"])
 		return out
 
 	def read_roster(self):
@@ -275,16 +373,16 @@ class Feed:
 	def read_stalls(self):
 		# Rally's stalls read the roster their own way (RAL-199).
 		env = dict(os.environ, RALLY_CONFIG=self.opts["config"])
-		window = "%dm" % (STALL_WINDOW_MS // 60000)
+		window_ms, window_from = self.window()
 		try:
-			out = subprocess.run([self.opts["rally"], "stalls", "--quiet-after", window],
+			out = subprocess.run([self.opts["rally"], "stalls", "--quiet-after", "%ds" % (window_ms // 1000)],
 				capture_output=True, text=True, timeout=90, env=env)
 			d = json.loads(out.stdout)
 		except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
 			return None
 		rows = [{"team": str(p.get("team", "")), "row": str(p.get("row", ""))}
 			for p in d.get("prompts", []) if isinstance(p, dict)]
-		return {"window_ms": STALL_WINDOW_MS, "window_from": "default", "rows": rows}
+		return {"window_ms": window_ms, "window_from": window_from, "rows": rows}
 
 	def read_roadmaps(self, projects):
 		out = []
@@ -328,8 +426,8 @@ class Feed:
 	def state(self, due_roadmaps):
 		line = {"t": time.time(), "kind": "state", "interval": self.opts["interval"]}
 		try:
-			if self.head is None:
-				self.probe()
+			if self.head is None or self.gap is not None:
+				self.unsent += self.probe()
 			whoami = self.service.get("/v1/whoami")
 			rallies = self.service.get("/v1/rallies")
 			brief = self.service.get("/v1/brief")
@@ -337,6 +435,9 @@ class Feed:
 			inbox = self.service.get("/v1/inbox")
 			open_rally = rallies.get("open") or None
 			projects = list(open_rally.get("projects", [])) if open_rally else []
+			self.projects = projects
+			self.rally_name = str(open_rally.get("name", "")) if open_rally else self.rally_name
+			need = int(inbox.get("open", 0)) > 0
 			if due_roadmaps or self.roadmaps is None:
 				self.roadmaps = self.read_roadmaps(projects)
 			self.service_down_since = None
@@ -354,7 +455,9 @@ class Feed:
 			if self.stalls is not None:
 				line["stalls"] = self.stalls
 			line["teams"] = self._teams(open_rally, projects, brief) if open_rally else []
+			self._need(need)
 		except Down as e:
+			self.lost()
 			if self.service_down_since is None:
 				self.service_down_since = now_ms()
 			line["service"] = {"up": False, "reason": str(e), "since_ms": self.service_down_since}
@@ -363,6 +466,19 @@ class Feed:
 		if lamp is not None:
 			line["lamplighter"] = lamp
 		return line
+
+	def _need(self, need):
+		"""The inbox read: an event when it crosses 0, or the gap's close."""
+		if self.gap is not None:
+			g, self.gap = self.gap, None
+			b = {"t": time.time(), "kind": "events", "backlog": True, "from": g["from"], "to": self.head,
+				"counts": g["counts"], "latest": g["latest"], "need": {"was": g["need_was"], "now": need}}
+			if g["truncated"]:
+				b["truncated"] = True
+			self.backlog = b
+		elif self.need is not None and need != self.need:
+			self.events.append({"kind": "need_set" if need else "need_cleared", "seq": self.head})
+		self.need = need
 
 	@staticmethod
 	def _in(projects, story):
@@ -478,7 +594,7 @@ def emit(d):
 
 def parse_args(argv):
 	opts = {"interval": 30.0, "probe": 10.0, "roster_every": 30.0, "stalls_every": 60.0,
-		"roadmaps_every": 300.0, "once": False, "lamplighter": None,
+		"roadmaps_every": 300.0, "once": False, "lamplighter": None, "after": None,
 		"config": os.path.expanduser("~/.config/rally/viewer.json"),
 		"rally": "rally", "roster": "rally,marshal-shim"}
 	i = 0
@@ -488,6 +604,9 @@ def parse_args(argv):
 			opts["once"] = True
 		elif a in ("--interval", "--probe", "--roster-every", "--stalls-every", "--roadmaps-every") and i + 1 < len(argv):
 			opts[a[2:].replace("-", "_")] = float(argv[i + 1])
+			i += 1
+		elif a == "--after" and i + 1 < len(argv) and argv[i + 1].isdigit():
+			opts["after"] = int(argv[i + 1])
 			i += 1
 		elif a in ("--config", "--rally", "--roster", "--lamplighter") and i + 1 < len(argv):
 			opts[a[2:]] = argv[i + 1]
@@ -512,7 +631,16 @@ def main(argv):
 	every = {"probe": opts["probe"], "state": opts["interval"], "roster": opts["roster_every"],
 		"stalls": opts["stalls_every"], "roadmaps": opts["roadmaps_every"]}
 	def orphaned():
-		return os.getppid() != parent
+		"""The parent is gone, or it closed our stdout (a pipe whose reader
+		closed polls as an error on the writer's end), so nobody reads."""
+		if os.getppid() != parent:
+			return True
+		try:
+			p = select.poll()
+			p.register(sys.stdout.fileno(), select.POLLERR | select.POLLHUP)
+			return bool(p.poll(0))
+		except (AttributeError, OSError, ValueError):
+			return False
 
 	while True:
 		now = clock()
@@ -526,17 +654,25 @@ def main(argv):
 		feed.tick_side_sources({"roster": due["roster"]})
 		if orphaned():
 			return 0
-		if due["probe"] and feed.head is not None:
+		if (due["probe"] or due["state"]) and feed.head is not None:
 			try:
 				fresh = feed.probe()
 				if fresh:
 					emit({"t": time.time(), "kind": "records", "after": fresh[0]["seq"] - 1, "records": fresh})
+				if fresh or feed.gap is not None:
 					due["state"] = True
 					due_at["state"] = now + every["state"]
 			except Down:
+				feed.lost()
 				due["state"] = True   # say so now, not at the heartbeat
 		if due["state"]:
 			emit(feed.state(due["roadmaps"]))
+		if feed.unsent:
+			emit({"t": time.time(), "kind": "records", "after": feed.unsent[0]["seq"] - 1, "records": feed.unsent})
+			feed.unsent = []
+		ev = feed.take_events()
+		if ev is not None:
+			emit(ev)
 		if orphaned():
 			return 0
 		feed.tick_side_sources({"stalls": due["stalls"]})

@@ -40,6 +40,26 @@ func _ready() -> void:
 		_check(Rally.source_name == "none" and Rally.reason("service") != "", "service down: none, with a reason")
 	var pid: int = src._proc.get("pid", 0)
 	_check(pid > 0 and OS.is_process_running(pid), "the helper runs")
+
+	# Killed, it's respawned with --after the last head, and the gap comes
+	# back as one backlog line (YGG-13).
+	if service_up:
+		var backlogs: Array = []
+		Rally.backlog.connect(func(b: Dictionary) -> void: backlogs.append(b))
+		OS.kill(pid)
+		waited = 0.0
+		while backlogs.is_empty() and waited < 30.0:
+			await get_tree().create_timer(0.25).timeout
+			waited += 0.25
+		_check(failures.size() == 1 and failures[0].contains("restarting"), "the kill is reported, with the restart (got %s)" % [failures])
+		failures.clear()
+		var i := src.last_args.find("--after")
+		_check(i >= 0 and int(src.last_args[i + 1]) > 0, "respawned with --after the last head (%s)" % [src.last_args])
+		_check(backlogs.size() == 1 and int(backlogs[0].get("from", -1)) == int(src.last_args[i + 1]),
+			"one backlog line, from that head (got %s)" % [backlogs])
+		_check(Rally.source_name == "rally", "back to rally after the respawn")
+		print("rally_helper_probe: respawned in %.1f s, backlog %s" % [waited, backlogs[0] if not backlogs.is_empty() else "none"])
+		pid = src._proc.get("pid", 0)
 	Rally.stop()
 	await get_tree().create_timer(0.5).timeout
 	# Not OS.is_process_running: it errors on a pid already reaped.
