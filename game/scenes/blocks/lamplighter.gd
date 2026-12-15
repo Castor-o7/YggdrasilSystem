@@ -173,9 +173,15 @@ func _draw() -> void:
 		caps = "NO REPORT"
 	elif not live:
 		caps = "REPORT QUIET"
-	_centred(font, "LAMPLIGHTER", c + Vector2(0, -27), 8, Palette.dim(light, 0.5))
-	_centred(Palette.DISPLAY, count, c + Vector2(0, -2), 30, Palette.dim(light, 0.95 if live else 0.4))
-	_centred(font, caps, c + Vector2(0, 27), 8, Palette.dim(gold if live and lit == n else light, 0.7))
+	# While failing the rows rise, so the caps end above the rabbits' hop
+	# (SigilBlock.text_floor, YGG-29), as the watchman's do.
+	var rows_y := [-27.0, -2.0, 27.0]
+	if block.failing:
+		var caps_y := minf(27.0, block.text_floor() - 4.0)
+		rows_y = [caps_y - 42.0, caps_y - 20.0, caps_y]
+	_centred(font, "LAMPLIGHTER", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
+	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if live else 0.4))
+	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if live and lit == n else light, 0.7))
 	# Under the disc.
 	var y := block.size.y + 14.0
 	for line in lines(live):
