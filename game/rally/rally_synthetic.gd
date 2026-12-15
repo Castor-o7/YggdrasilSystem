@@ -18,6 +18,8 @@ extends RallySource
 ##   marshal_down  the roster can't be read: teams lose their session facts.
 ##   voyage        no rally until 5 s, then the rally opens, the operator is
 ##                 needed from 30 s to 40 s, and it closes at 80 s.
+##   restart       at RESTART_AT steely-ridge's session restarts as keen-ridge,
+##                 which succeeds it (RAL-110) and keeps its claim.
 ##
 ## seek(t) jumps to a moment, sending that moment's state and no events.
 
@@ -25,7 +27,8 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart"]
+const RESTART_AT := 20.0
 const HEAD0 := 3418
 const OPENED_AGO := 2 * 3600 + 41 * 60   # T+02:41, as the mockup
 ## name, story, part, claim minutes ago at t=0, running a job, sessions
@@ -136,7 +139,7 @@ func _record(k: int) -> Dictionary:
 	var kind: String = KINDS[k % KINDS.size()]
 	var live := _live_teams(t)
 	var team: Array = live[k % live.size()] if not live.is_empty() else TEAMS[0]
-	var r := {"seq": HEAD0 + k, "at_ms": _ms(t), "change": kind, "story": team[1], "team": team[0]}
+	var r := {"seq": HEAD0 + k, "at_ms": _ms(t), "change": kind, "story": team[1], "team": _name_of(team[0], t)}
 	if kind == "merge" or kind == "verify":
 		r["commit"] = "%07x" % (0xc60f5e0 + k)
 	return r
@@ -234,21 +237,32 @@ func _teams_at(t: float) -> Array:
 	for i in TEAMS.size():
 		var e: Array = TEAMS[i]
 		var quiet: bool = e[0] == "vibrant-gull" and _gull_quiet(t)
-		var team := {"name": e[0], "running": e[4] and not quiet, "resting": false,
+		var name: String = _name_of(e[0], t)
+		var team := {"name": name, "running": e[4] and not quiet, "resting": false,
 			"first_record_ms": _ms(-OPENED_AGO + 60.0 * i),
 			"last_record_ms": _last_record_ms(e[0], t), "stall": "missed_check_in" if quiet else ""}
+		if name != e[0]:
+			team["succeeds"] = e[0]
 		if not quiet:
 			team["story"] = e[1]
 			team["part"] = e[2]
 			team["claim_since_ms"] = _ms(-60.0 * e[3]) if scenario != "voyage" else _ms(5.0)
 		if _marshal_up(t):
 			team["session"] = {"count": e[5], "working": 0 if quiet else e[5],
-				"wake": "waiting" if quiet else "channel", "activity": "idle" if quiet else "working"}
+				"wake": "waiting" if quiet else "channel", "activity": "idle" if quiet else "working",
+				"names": [name]}
 		out.append(team)
 	if t < PARKS_AT and scenario != "voyage":
 		out.append({"name": "sleek-moth", "story": "", "resting": true, "first_record_ms": _ms(-OPENED_AGO),
 			"last_record_ms": _ms(-20.0 * 60), "session": {"count": 1, "working": 0, "wake": "waiting", "activity": "idle"}})
 	return out
+
+
+## A team's name at t: steely-ridge is keen-ridge once restarted.
+func _name_of(team: String, t: float) -> String:
+	if scenario == "restart" and team == "steely-ridge" and t >= RESTART_AT:
+		return "keen-ridge"
+	return team
 
 
 ## A team's newest record at t: the last one of the schedule that was its,

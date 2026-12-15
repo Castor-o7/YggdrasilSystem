@@ -63,6 +63,11 @@ class Team extends "res://autoload/workspace.gd".App:
 	var stall := ""           # a `rally stalls` row, or ""
 	var wake := ""            # Marshal's wake: waiting, channel, busy, none
 	var activity := ""        # the session's declared activity
+	## The team this one restarts, as the ledger confirms it (RAL-110), or
+	## "". The successor is a Team of its own: the tree maps it onto its
+	## predecessor's branch, which withers in the same read.
+	var succeeds := ""
+	var session_names: PackedStringArray = []
 
 
 var apps: Dictionary[String, Team] = {}
@@ -83,6 +88,11 @@ var _stalled := false
 var _lost_at := -1.0        # clock when the teams were lost; below 0, not lost
 
 
+func _ready() -> void:
+	# Inert until told: no tick, and no cost, out of rally mode.
+	set_process(false)
+
+
 func _process(dt: float) -> void:
 	clock += dt
 	if _source == null or _last_line < 0.0 or _stalled:
@@ -97,6 +107,13 @@ func _process(dt: float) -> void:
 
 
 # --- Choosing a source -------------------------------------------------------
+
+## The live rally, through the yggrally helper (helper/yggrally.py).
+func use_helper() -> HelperRallySource:
+	var src := HelperRallySource.new()
+	use_source(src)
+	return src
+
 
 ## Play a scripted scenario: "calm", "caution", "service_down" or
 ## "marshal_down" (SyntheticRallySource.SCENARIOS).
@@ -114,6 +131,7 @@ func use_source(src: RallySource) -> void:
 	src.line.connect(ingest)
 	src.failed.connect(_on_failed)
 	_last_line = clock   # a source that never speaks stalls too
+	set_process(true)
 	src.start()
 
 
@@ -126,6 +144,7 @@ func stop() -> void:
 	_source.failed.disconnect(_on_failed)
 	_source.retire()
 	_source = null
+	set_process(false)
 	_last_line = -1.0
 	_stalled = false
 	_set_down("service", "stopped")
@@ -259,6 +278,7 @@ func _ingest_teams(list: Array) -> void:
 		team.running = bool(raw.get("running", false))
 		team.resting = bool(raw.get("resting", false))
 		team.stall = str(raw.get("stall", ""))
+		team.succeeds = str(raw.get("succeeds", ""))
 		team.launched = team.claim_since if team.claim_since > 0.0 else float(raw.get("first_record_ms", 0)) / 1000.0
 		team.hidden = team.resting
 		# Without a roster read (Marshal down) the session facts hold.
@@ -268,6 +288,7 @@ func _ingest_teams(list: Array) -> void:
 			team.visible = int(session.get("working", 0))
 			team.wake = str(session.get("wake", ""))
 			team.activity = str(session.get("activity", ""))
+			team.session_names = PackedStringArray(session.get("names", []))
 		if team.running:
 			team.cpu = 0.8
 		elif team.last_record > 0.0:

@@ -1,0 +1,558 @@
+#!/usr/bin/env python3
+# yggrally — the Yggdrasil System's rally feed (YGG-6). Read-only.
+#
+# The same shape as yggapps and NERViewer's yggstat: one JSON object per line
+# on stdout, flushed per line; exits when its stdout closes or its parent
+# dies. The lines are the contract in SPEC.md "The rally feed"; the cockpit's
+# Rally autoload reads them through HelperRallySource and the art layer never
+# touches the network.
+#
+# What it reads, and nothing else:
+#   - the Rally service's /v1 routes, over TLS pinned to the pairing's
+#     certificate fingerprint, with the pairing's token sent only after the
+#     certificate matched (as Rally's own client: src/client.rs). The pairing
+#     is the viewer's read-only one, ~/.config/rally/viewer.json (Josh,
+#     2026-12-15). GET only: it never writes, never uses the viewer's
+#     /api/status or /api/tick;
+#   - the roster, from the first of --roster's commands that prints one as
+#     `<command> roster` (default "rally,marshal-shim"). Today neither does:
+#     upstream marshal-shim 0.60 dropped `roster` and Rally reads Marshal
+#     itself (RAL-199) without printing it, so the feed says Marshal is
+#     down, with that reason, until one does. Marshal only: Muster is retired;
+#   - `rally stalls`, read-only, for the stall rows;
+#   - with --lamplighter FILE, the lamplighter's own report, passed through.
+#
+# Cadence: /v1/export?after=<head> every --probe seconds (cheap and
+# incremental); new records go out at once as a "records" line and bring the
+# next state read forward; otherwise a full "state" line every --interval
+# seconds. The roster is read every --roster-every seconds, stalls every
+# --stalls-every, roadmap progress every --roadmaps-every.
+#
+# Each source fails alone and says why: a down service gives a state line
+# with {"service": {"up": false, "reason": ...}} and the rest still read.
+#
+#   yggrally [--interval 30] [--probe 10] [--once] [--config PATH]
+#            [--rally BIN] [--roster CMD,CMD] [--lamplighter FILE]
+#
+# Python 3 standard library only.
+
+import hashlib
+import hmac
+import json
+import os
+import socket
+import ssl
+import subprocess
+import sys
+import time
+import urllib.parse
+
+READ_TIMEOUT = 15.0        # each connect or read step, as Rally's client
+REQUEST_DEADLINE = 30.0    # a whole request
+MAX_REPLY = 16 * 1024 * 1024
+EXPORT_PAGES = 5           # pages of 200 records read in one probe at most
+SEED_RECORDS = 600         # records read at start, for each team's last record
+STALL_WINDOW_MS = 30 * 60 * 1000   # the default; YGG-4 makes it adapt
+TICKER = {"open_rally", "close_rally", "claim", "submit", "verify", "send_back",
+          "merge", "operator_item", "close_item"}
+
+
+def log(msg):
+	sys.stderr.write("yggrally: %s\n" % msg)
+	sys.stderr.flush()
+
+
+def now_ms():
+	return int(time.time() * 1000)
+
+
+class Down(Exception):
+	"""A source can't be read now; its message is the reason, in a few words."""
+
+
+# --- The service -------------------------------------------------------------
+
+class Service:
+	def __init__(self, config):
+		self.config = config
+		self.pairing = None
+
+	def _pairing(self):
+		if self.pairing is None:
+			try:
+				with open(self.config) as f:
+					p = json.load(f)
+				self.pairing = (str(p["address"]), str(p["fingerprint"]).lower(), str(p["token"]))
+			except FileNotFoundError:
+				raise Down("no pairing at %s" % self.config)
+			except (ValueError, KeyError, TypeError):
+				raise Down("the pairing at %s can't be read" % self.config)
+		return self.pairing
+
+	def get(self, path):
+		address, fingerprint, token = self._pairing()
+		host, _, port = address.rpartition(":")
+		deadline = time.monotonic() + REQUEST_DEADLINE
+		ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+		ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+		# Trust comes from the pinned fingerprint alone, checked below before
+		# anything is sent; the handshake's own signatures are still checked.
+		ctx.check_hostname = False
+		ctx.verify_mode = ssl.CERT_NONE
+		try:
+			raw = socket.create_connection((host.strip("[]"), int(port)), timeout=READ_TIMEOUT)
+		except (OSError, ValueError) as e:
+			raise Down("the service can't be reached (%s)" % (e.strerror or e))
+		try:
+			with ctx.wrap_socket(raw, server_hostname="rally") as s:
+				der = s.getpeercert(binary_form=True) or b""
+				if not hmac.compare_digest(hashlib.sha256(der).hexdigest(), fingerprint):
+					raise Down("the service's certificate doesn't match the pairing")
+				s.sendall(("GET %s HTTP/1.1\r\nHost: rally\r\nConnection: close\r\n"
+					"Authorization: Bearer %s\r\nAccept: application/json\r\n\r\n" % (path, token)).encode())
+				data = bytearray()
+				while True:
+					left = deadline - time.monotonic()
+					if left <= 0:
+						raise Down("the service took too long to reply")
+					s.settimeout(min(READ_TIMEOUT, left))
+					try:
+						piece = s.recv(65536)
+					except (ssl.SSLEOFError, ConnectionResetError):
+						if data:
+							break
+						raise
+					if not piece:
+						break
+					data += piece
+					if len(data) > MAX_REPLY:
+						raise Down("the service's reply was too large")
+		except socket.timeout:
+			raise Down("the service took too long to reply")
+		except ssl.SSLError as e:
+			raise Down("TLS with the service failed (%s)" % e.reason)
+		except OSError as e:
+			raise Down("the service dropped the connection (%s)" % (e.strerror or e))
+		return self._reply(path, bytes(data))
+
+	@staticmethod
+	def _reply(path, data):
+		head, sep, body = data.partition(b"\r\n\r\n")
+		if not sep:
+			raise Down("the service's reply was cut off")
+		lines = head.decode("latin-1").split("\r\n")
+		try:
+			status = int(lines[0].split()[1])
+		except (IndexError, ValueError):
+			raise Down("the service's reply can't be read")
+		headers = {}
+		for h in lines[1:]:
+			k, _, v = h.partition(":")
+			headers[k.strip().lower()] = v.strip()
+		if headers.get("transfer-encoding", "").lower() == "chunked":
+			body = _unchunk(body)
+		elif "content-length" in headers and len(body) < int(headers["content-length"]):
+			raise Down("the service's reply was cut off")
+		text = body.decode("utf-8", "replace")
+		if status == 429:
+			raise Down("the service asked to slow down")
+		if status == 401:
+			raise Down("the service refused the pairing's token")
+		if status == 404 and '"no such route"' in text:
+			raise Down("the service is older than this route: %s" % path.split("?")[0])
+		if status != 200:
+			raise Down("the service answered %d" % status)
+		try:
+			return json.loads(text)
+		except ValueError:
+			raise Down("the service's reply isn't JSON")
+
+
+def _unchunk(body):
+	out = bytearray()
+	while body:
+		size_line, _, rest = body.partition(b"\r\n")
+		try:
+			size = int(size_line.split(b";")[0], 16)
+		except ValueError:
+			raise Down("the service's reply can't be read")
+		if size == 0:
+			break
+		out += rest[:size]
+		body = rest[size + 2:]
+	return bytes(out)
+
+
+def q(value):
+	return urllib.parse.quote(str(value), safe="")
+
+
+# --- The feed ----------------------------------------------------------------
+
+class Feed:
+	def __init__(self, opts):
+		self.opts = opts
+		self.service = Service(opts["config"])
+		self.head = None           # the newest record seq read
+		self.last_record = {}      # team -> at_ms of its newest record seen
+		self.first_record = {}     # team -> at_ms of its oldest record seen
+		self.roster = None         # last good roster, as marshal-shim prints it
+		self.marshal = {"up": False, "reason": "not read yet"}
+		self.stalls = None
+		self.roadmaps = None
+		self.service_down_since = None
+		self.marshal_down_since = None
+
+	# The ledger's tail. Returns the new records' bodies, oldest first.
+	def probe(self):
+		after = self.head
+		if after is None:
+			top = self.service.get("/v1/export?after=%d" % (2 ** 62))
+			after = max(0, int(top["head"]["seq"]) - SEED_RECORDS)
+			seeding = True
+		else:
+			seeding = False
+		fresh = []
+		for _ in range(EXPORT_PAGES if not seeding else EXPORT_PAGES + SEED_RECORDS // 200):
+			page = self.service.get("/v1/export?after=%d" % after)
+			for row in page.get("records", []):
+				seq = int(row["seq"])
+				try:
+					rec = json.loads(row["record"])
+				except (ValueError, KeyError, TypeError):
+					continue
+				fresh.append(self._note(seq, rec))
+				after = seq
+			head = int(page["head"]["seq"])
+			if after >= head or not page.get("records"):
+				after = max(after, head)
+				break
+		self.head = after
+		if seeding:
+			return []
+		return [r for r in fresh if r["change"] in TICKER]
+
+	def _note(self, seq, rec):
+		body = rec.get("body") or {}
+		at = int(rec.get("at_ms", 0))
+		team = body.get("team") or ""
+		if not team:
+			team = (rec.get("source") or {}).get("declared_name") or ""
+		if team:
+			self.last_record[team] = max(at, self.last_record.get(team, 0))
+			self.first_record.setdefault(team, at)
+		out = {"seq": seq, "at_ms": at, "change": str(body.get("change", "")),
+			"story": str(body.get("story", "")), "team": team}
+		if body.get("commit"):
+			out["commit"] = str(body["commit"])[:12]
+		return out
+
+	def read_roster(self):
+		why = []
+		for cmd in [c.strip() for c in self.opts["roster"].split(",") if c.strip()]:
+			try:
+				out = subprocess.run([cmd, "roster"], capture_output=True, text=True, timeout=20)
+			except FileNotFoundError:
+				why.append("%s isn't installed" % cmd)
+				continue
+			except subprocess.TimeoutExpired:
+				why.append("%s took too long" % cmd)
+				continue
+			if out.returncode != 0:
+				first = (out.stderr.strip().splitlines() or ["failed"])[0]
+				why.append("%s: %s" % (cmd, first.removeprefix("Error: ").removeprefix("error: ")[:80]))
+				continue
+			try:
+				d = json.loads(out.stdout)
+			except ValueError:
+				why.append("%s printed no JSON" % cmd)
+				continue
+			if isinstance(d, dict) and isinstance(d.get("sessions"), list):
+				return d
+			why.append("%s printed no roster" % cmd)
+		raise Down("no roster: " + "; ".join(why) if why else "no roster command given")
+
+	def read_stalls(self):
+		# Rally's stalls read the roster their own way (RAL-199).
+		env = dict(os.environ, RALLY_CONFIG=self.opts["config"])
+		window = "%dm" % (STALL_WINDOW_MS // 60000)
+		try:
+			out = subprocess.run([self.opts["rally"], "stalls", "--quiet-after", window],
+				capture_output=True, text=True, timeout=90, env=env)
+			d = json.loads(out.stdout)
+		except (FileNotFoundError, subprocess.TimeoutExpired, ValueError):
+			return None
+		rows = [{"team": str(p.get("team", "")), "row": str(p.get("row", ""))}
+			for p in d.get("prompts", []) if isinstance(p, dict)]
+		return {"window_ms": STALL_WINDOW_MS, "window_from": "default", "rows": rows}
+
+	def read_roadmaps(self, projects):
+		out = []
+		for prefix in projects:
+			done = total = 0
+			after = prefix + "-"
+			for _ in range(20):
+				page = self.service.get("/v1/stories?after=%s" % q(after))
+				stories = page.get("stories") or {}
+				ids = list(stories.keys()) if isinstance(stories, dict) else []
+				ours = [i for i in ids if i.startswith(prefix + "-")]
+				for i in ours:
+					if i == prefix + "-0":
+						continue
+					total += 1
+					if stories[i].get("state") == "verified":
+						done += 1
+				if len(ours) < len(ids) or not page.get("next"):
+					break
+				after = page["next"]
+			out.append({"prefix": prefix, "done": done, "total": total})
+		return out
+
+	def tick_side_sources(self, due):
+		"""Roster and stalls on their own clocks; each fails alone."""
+		if due.get("roster"):
+			try:
+				self.roster = self.read_roster()
+				self.marshal = {"up": True, "sessions": len(self.roster.get("sessions", [])),
+					"read_at_ms": int(self.roster.get("read_at", now_ms()))}
+				self.marshal_down_since = None
+			except Down as e:
+				if self.marshal_down_since is None:
+					self.marshal_down_since = now_ms()
+				self.marshal = {"up": False, "reason": str(e), "since_ms": self.marshal_down_since}
+		if due.get("stalls"):
+			s = self.read_stalls()
+			if s is not None:
+				self.stalls = s
+
+	def state(self, due_roadmaps):
+		line = {"t": time.time(), "kind": "state", "interval": self.opts["interval"]}
+		try:
+			if self.head is None:
+				self.probe()
+			whoami = self.service.get("/v1/whoami")
+			rallies = self.service.get("/v1/rallies")
+			brief = self.service.get("/v1/brief")
+			waiting = self.service.get("/v1/waiting")
+			inbox = self.service.get("/v1/inbox")
+			open_rally = rallies.get("open") or None
+			projects = list(open_rally.get("projects", [])) if open_rally else []
+			if due_roadmaps or self.roadmaps is None:
+				self.roadmaps = self.read_roadmaps(projects)
+			self.service_down_since = None
+			line["service"] = {"up": True, "read_at_ms": now_ms()}
+			if whoami.get("commit"):
+				line["service"]["commit"] = str(whoami["commit"])[:12]
+			line["rally"] = {"open": bool(open_rally)}
+			if open_rally:
+				line["rally"].update({"name": open_rally.get("name", ""), "projects": projects,
+					"opened_at_ms": int(open_rally.get("at_ms", 0))})
+			line["ledger"] = {"head": self.head}
+			line["roadmaps"] = self.roadmaps
+			line["waiting"] = self._waiting(waiting, projects)
+			line["inbox"] = {"open": int(inbox.get("open", 0)), "urgent": int(inbox.get("urgent", 0))}
+			if self.stalls is not None:
+				line["stalls"] = self.stalls
+			line["teams"] = self._teams(open_rally, projects, brief) if open_rally else []
+		except Down as e:
+			if self.service_down_since is None:
+				self.service_down_since = now_ms()
+			line["service"] = {"up": False, "reason": str(e), "since_ms": self.service_down_since}
+		line["marshal"] = self.marshal
+		lamp = self._lamplighter()
+		if lamp is not None:
+			line["lamplighter"] = lamp
+		return line
+
+	@staticmethod
+	def _in(projects, story):
+		return any(str(story).startswith(p + "-") for p in projects)
+
+	def _waiting(self, waiting, projects):
+		rows = []
+		now = now_ms()
+		for w in waiting.get("waiting", []):
+			if not self._in(projects, w.get("story", "")):
+				continue
+			row = {"story": w.get("story", ""), "team": w.get("team", ""),
+				"age_ms": max(0, now - int(w.get("submitted_at_ms", now)))}
+			if w.get("part"):
+				row["part"] = int(w["part"])
+			reads = [r.get("commit") for r in w.get("requested_reads", []) if isinstance(r, dict) and r.get("commit")]
+			if reads:
+				row["read_commit"] = str(reads[-1])[:7]
+			rows.append(row)
+		return {"count": len(rows), "rows": rows}
+
+	def _teams(self, open_rally, projects, brief):
+		names = [str(t) for t in open_rally.get("teams", [])]
+		# Sessions added since it opened, and each restart's predecessor
+		# (RAL-110: `rally rally-session add <new> --succeeds <old>`).
+		succeeds = {}
+		for e in open_rally.get("sessions", []):
+			if not isinstance(e, dict):
+				continue
+			who = str(e.get("session", ""))
+			if e.get("remove"):
+				if who in names:
+					names.remove(who)
+				succeeds.pop(who, None)
+				continue
+			if who and who not in names:
+				names.append(who)
+			if e.get("succeeds"):
+				succeeds[who] = str(e["succeeds"])
+		claims = {}
+		for c in brief.get("claims", []):
+			if isinstance(c, dict) and self._in(projects, c.get("story", "")):
+				team = str(c.get("team", ""))
+				claims.setdefault(team, c)
+				if team not in names:
+					names.append(team)
+		declared = {str(t.get("name", t.get("team", ""))): t for t in brief.get("teams", []) if isinstance(t, dict)}
+		stall = {}
+		for r in (self.stalls or {}).get("rows", []):
+			stall.setdefault(r["team"], r["row"])
+		sessions = (self.roster or {}).get("sessions", []) if self.marshal.get("up") else None
+		out = []
+		for name in names:
+			t = {"name": name, "running": False,
+				"resting": str(declared.get(name, {}).get("status", "")) == "resting",
+				"stall": stall.get(name, "")}
+			if name in self.first_record:
+				t["first_record_ms"] = self.first_record[name]
+			if name in self.last_record:
+				t["last_record_ms"] = self.last_record[name]
+			if name in succeeds:
+				t["succeeds"] = succeeds[name]
+			c = claims.get(name)
+			if c:
+				t["story"] = str(c.get("story", ""))
+				if c.get("part"):
+					t["part"] = int(c["part"])
+				t["claim_since_ms"] = int(c.get("at_ms", 0))
+			if sessions is not None:
+				mine = [s for s in sessions if s.get("nickname") == name]
+				acts = [str((s.get("declared") or {}).get("activity") or "idle") for s in mine]
+				working = [a for a in acts if a != "idle"]
+				t["session"] = {"count": len(mine), "working": len(working),
+					"names": sorted({str(s.get("nickname", "")) for s in mine}),
+					"wake": str(mine[0].get("wake", "")) if mine else "",
+					"activity": working[0] if working else ("idle" if mine else "")}
+				# A team is working while a session declares anything but idle
+				# (docs/stalls.md, rally's own rule).
+				t["running"] = bool(working)
+			out.append(t)
+		return out
+
+	def _lamplighter(self):
+		path = self.opts.get("lamplighter")
+		if not path:
+			return None
+		try:
+			with open(path) as f:
+				d = json.load(f)
+		except FileNotFoundError:
+			return {"up": False, "reason": "no lamplighter report at %s" % path}
+		except ValueError:
+			return {"up": False, "reason": "the lamplighter's report can't be read"}
+		if not isinstance(d, dict):
+			return {"up": False, "reason": "the lamplighter's report can't be read"}
+		every = float(d.get("interval", 60))
+		age = (now_ms() - int(d.get("read_at_ms", 0))) / 1000.0
+		d = dict(d)
+		if age > 3 * every:
+			d["up"] = False
+			d["reason"] = "the lamplighter's report is %d min old" % int(age // 60)
+		else:
+			d.setdefault("up", True)
+		return d
+
+
+# --- Main --------------------------------------------------------------------
+
+def emit(d):
+	sys.stdout.write(json.dumps(d, separators=(",", ":")) + "\n")
+	sys.stdout.flush()
+
+
+def parse_args(argv):
+	opts = {"interval": 30.0, "probe": 10.0, "roster_every": 30.0, "stalls_every": 60.0,
+		"roadmaps_every": 300.0, "once": False, "lamplighter": None,
+		"config": os.path.expanduser("~/.config/rally/viewer.json"),
+		"rally": "rally", "roster": "rally,marshal-shim"}
+	i = 0
+	while i < len(argv):
+		a = argv[i]
+		if a == "--once":
+			opts["once"] = True
+		elif a in ("--interval", "--probe", "--roster-every", "--stalls-every", "--roadmaps-every") and i + 1 < len(argv):
+			opts[a[2:].replace("-", "_")] = float(argv[i + 1])
+			i += 1
+		elif a in ("--config", "--rally", "--roster", "--lamplighter") and i + 1 < len(argv):
+			opts[a[2:]] = argv[i + 1]
+			i += 1
+		else:
+			log("unknown argument %s" % a)
+			sys.exit(2)
+		i += 1
+	return opts
+
+
+def main(argv):
+	opts = parse_args(argv)
+	feed = Feed(opts)
+	parent = os.getppid()
+	if opts["once"]:
+		feed.tick_side_sources({"roster": True})
+		emit(feed.state(True))
+		return 0
+	clock = time.monotonic
+	due_at = {"probe": 0.0, "state": 0.0, "roster": 0.0, "stalls": 0.0, "roadmaps": 0.0}
+	every = {"probe": opts["probe"], "state": opts["interval"], "roster": opts["roster_every"],
+		"stalls": opts["stalls_every"], "roadmaps": opts["roadmaps_every"]}
+	def orphaned():
+		return os.getppid() != parent
+
+	while True:
+		now = clock()
+		due = {k: now >= due_at[k] for k in due_at}
+		for k in due:
+			if due[k]:
+				due_at[k] = now + every[k]
+		# The roster first; stalls last, as they are slowest, so a state line
+		# never waits on them (they reach the next one). Orphaned between any
+		# two steps, it leaves at once.
+		feed.tick_side_sources({"roster": due["roster"]})
+		if orphaned():
+			return 0
+		if due["probe"] and feed.head is not None:
+			try:
+				fresh = feed.probe()
+				if fresh:
+					emit({"t": time.time(), "kind": "records", "after": fresh[0]["seq"] - 1, "records": fresh})
+					due["state"] = True
+					due_at["state"] = now + every["state"]
+			except Down:
+				due["state"] = True   # say so now, not at the heartbeat
+		if due["state"]:
+			emit(feed.state(due["roadmaps"]))
+		if orphaned():
+			return 0
+		feed.tick_side_sources({"stalls": due["stalls"]})
+		while clock() < min(due_at.values()):
+			if orphaned():
+				return 0
+			time.sleep(0.25)
+
+
+if __name__ == "__main__":
+	try:
+		sys.exit(main(sys.argv[1:]))
+	except (BrokenPipeError, KeyboardInterrupt):
+		# The cockpit closed the pipe: leave quietly, stderr included.
+		try:
+			sys.stdout = None
+		except Exception:
+			pass
+		os._exit(0)

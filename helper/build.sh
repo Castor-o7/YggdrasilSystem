@@ -12,6 +12,12 @@ else
 	cp yggapps.py ../game/bin/yggapps
 	chmod +x ../game/bin/yggapps
 fi
+# The rally feed (YGG-6) is one Python script on both OSes. Its smoke test
+# needs no service: without a pairing or a reachable service it still prints
+# one state line, saying so.
+cp yggrally.py ../game/bin/yggrally
+chmod +x ../game/bin/yggrally
+../game/bin/yggrally --once | python3 -c 'import json,sys; d=json.loads(sys.stdin.readline()); s=d["service"]; print("yggrally ok: service", "up" if s["up"] else "down (%s)" % s["reason"])'
 if [ "$(uname)" != "Darwin" ] && { [ -z "$WAYLAND_DISPLAY$DISPLAY" ] || ! line=$(../game/bin/yggapps --once 2>/dev/null); }; then
 	echo "yggapps: installed (no KWin here; smoke test skipped)"
 	exit 0

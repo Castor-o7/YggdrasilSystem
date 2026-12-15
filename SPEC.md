@@ -432,7 +432,7 @@ cockpit runs at 60 fps in zen for the same reason.
 The rally bridge (docs/rally-bridge/) reads a running rally through one
 autoload, `Rally` (`autoload/rally.gd`, YGG-1), the way the tree reads
 the desktop through `Workspace`. It owns one `RallySource`
-(`rally/rally_source.gd`): the yggrally helper (YGG-3), or a scripted
+(`rally/rally_source.gd`): the yggrally helper (YGG-6: `helper/yggrally.py`, read through `rally/rally_helper.gd`), or a scripted
 `SyntheticRallySource` (`rally/rally_synthetic.gd`, YGG-2). It is inert
 until the rally mode calls `use_synthetic(scenario)` or `use_source()`,
 so a cockpit out of rally mode pays nothing. Read-only throughout.
@@ -446,7 +446,11 @@ follows: `id` and `name` are the team. `launched` is its claim's start.
 since its last record. `active` marks the newest record. `hidden` means
 it's resting, and `alive` that it's in the open rally. Beside those:
 `story`, `part`, `claim_since`, `last_record`, `running`, `resting`,
-`stall`, `wake` and `activity`. `source_name` is `rally` (helper,
+`stall`, `wake`, `activity`, `succeeds` and `session_names`. A session
+restarted under a new nickname arrives as its own team, with `succeeds`
+naming the one it restarts, as the ledger confirms it (RAL-110). Rally
+doesn't re-key it: the tree maps it onto its predecessor's branch, and
+the predecessor withers in the same read. `source_name` is `rally` (helper,
 service up), `scripted` (synthetic, service up) or `none`. `none` means
 no source is running, the service is down, or the source failed or went
 silent for six intervals. Under `none`, every team withers to a ghost at
@@ -477,8 +481,8 @@ text.
      "inbox":{"open", "urgent"},
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
      "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
-               "last_record_ms", "running", "resting", "stall",
-               "session"?:{"count", "working", "wake", "activity"}}],
+               "last_record_ms", "running", "resting", "stall", "succeeds"?,
+               "session"?:{"count", "working", "wake", "activity", "names"}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms"},
      "lamplighter":{"up", "read_at_ms", "on_watch", "daemons":[{"name", "up"}],
                     "tmp":{"used", "total"}, "disk":{"used_frac"}}}
@@ -491,6 +495,31 @@ A team's `session` is missing while Marshal is down. Its `story` and
 claim are missing while it holds no claim. `lamplighter` follows the
 lamplighter's report, whose shape is still to be agreed with that lane.
 
+**The helper** (`helper/yggrally.py`, installed as `bin/yggrally` by
+`helper/build.sh`, whose smoke test is `--once`) is Python's standard
+library on both OSes. It reads with the viewer's read-only pairing
+(`~/.config/rally/viewer.json`). It makes GET requests to the service's
+`/v1` routes over TLS pinned to the pairing's fingerprint, and sends the
+token only once the certificate matches. It never touches the viewer's
+`/api/status` or `/api/tick`. Its reads:
+- `/v1/export?after=<head>` every 10 s, sending new records at once.
+- A full state line every 30 s, or as soon as the head moves.
+- The roster every 30 s, from the first `<command> roster` that prints
+  one (`--roster`, default `rally,marshal-shim`).
+- `rally stalls` every 60 s, after the state line so that it never
+  delays one.
+- Roadmap progress (verified over all stories of each prefix, `-0`
+  aside) every 5 min.
+
+Upstream `marshal-shim` 0.60 has no `roster`, and Rally reads Marshal
+itself (RAL-199) without printing it. Until one of them prints a roster,
+the live feed reports Marshal down with that reason, and teams carry no
+`session`. The helper leaves between any two steps once its parent has
+gone. `HelperRallySource` respawns it 2 s apart and doubling, five
+times. `Rally.use_helper()` starts it. `helper/test_yggrally.py` runs it
+against a fake pinned service, and `tools/rally_helper_probe.tscn` runs
+it end to end.
+
 **The scenarios** (`SyntheticRallySource.SCENARIOS`) play the mockup's
 rally 0xC, with a state line every 2 s and a record every 7 s:
 - `calm`: sleek-moth parks at 8 s, and landings are records whose kind
@@ -502,6 +531,8 @@ rally 0xC, with a state line every 2 s and a record every 7 s:
 - `marshal_down`: the roster can't be read from 15 s to 45 s.
 - `voyage`: the rally opens at 5 s, the operator is needed from 30 s to
   40 s, and the rally closes at 80 s.
+- `restart`: at 20 s steely-ridge's session restarts as keen-ridge, which
+  succeeds it and keeps its claim.
 
 `seek(t)` jumps to a moment. `tools/rally_probe.tscn` checks the whole
 contract headless against every scenario and exits 1 on any failure.

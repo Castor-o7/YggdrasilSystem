@@ -29,6 +29,7 @@ func _ready() -> void:
 	_service_down()
 	_marshal_down()
 	_voyage()
+	_restart()
 	await _watchdog()
 	_failure()
 
@@ -189,6 +190,20 @@ func _voyage() -> void:
 	_check(_kinds().has("rally_closed") and _kinds().has("need_set") and _kinds().has("need_cleared"),
 		"voyage: need set and cleared, then rally_closed (got %s)" % [_kinds()])
 	_check(Rally.alive_apps().is_empty(), "voyage: the teams wither when the rally closes")
+
+
+func _restart() -> void:
+	var src := _play("restart")
+	_run_to(src, 15.0)
+	var ridge = Rally.apps["steely-ridge"]
+	_check(ridge.alive and ridge.succeeds == "" and ridge.session_names == PackedStringArray(["steely-ridge"]),
+		"restart: steely-ridge before, its session named")
+	_run_to(src, 22.0)
+	var keen = Rally.apps.get("keen-ridge")
+	_check(keen != null and keen.alive and keen.succeeds == "steely-ridge" and keen.story == "DSM-52",
+		"restart: keen-ridge succeeds steely-ridge and keeps DSM-52")
+	_check(not Rally.apps["steely-ridge"].alive, "restart: the predecessor withers in the same read")
+	_check(_alive_names().size() == 4, "restart: still four teams")
 
 
 ## A source that goes silent is stalled: down, ghosts, and back on its next line.
