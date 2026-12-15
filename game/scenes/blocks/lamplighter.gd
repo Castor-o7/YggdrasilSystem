@@ -16,7 +16,12 @@ extends Node2D
 ## It proposes to the Register what the lamplighter would raise: a dark
 ## lamp (but rally and marshal, which the watchman raises), /tmp past 70%
 ## (critical past 90%: Murph's /tmp is RAM, with no swap), the disk past
-## 90%, and the report gone quiet. Every proposal says why.
+## 90%, and a report it has read gone quiet. Every proposal says why.
+##
+## A report never read (the reporter not running) is not a fault of the
+## rally's: the disc says NO REPORT, ghosted, with no rabbits, and nothing
+## is raised. A standing caution would light the band all rally and queue
+## every real one behind it (the watchman's ruling, as issue 1.8).
 ##
 ## Drawn on change: when Rally or the palette changes. Never the network.
 
@@ -44,13 +49,13 @@ func _ready() -> void:
 
 func _process(_dt: float) -> void:
 	# The report can cross into failing between lines: look for it here.
-	if active() and Rally.failing("lamplighter") != _ghost:
+	if active() and quiet() != _ghost:
 		_on_rally()
 
 
 func _on_rally() -> void:
 	_propose()
-	var failing := active() and Rally.failing("lamplighter")
+	var failing := active() and quiet()
 	_ghost = failing
 	if block != null and block.failing != failing:
 		block.failing = failing
@@ -59,6 +64,16 @@ func _on_rally() -> void:
 
 static func active() -> bool:
 	return Rally.source() != null
+
+
+## No report has ever been read good: the reporter isn't running.
+static func never_read() -> bool:
+	return Rally.read_at("lamplighter") <= 0.0
+
+
+## A report that was read has gone silent past its grace.
+static func quiet() -> bool:
+	return not never_read() and Rally.failing("lamplighter")
 
 
 # --- What it says --------------------------------------------------------------
@@ -88,7 +103,9 @@ static func frac(which: String) -> float:
 func _propose() -> void:
 	var want := {}
 	if active():
-		if Rally.failing("lamplighter"):
+		if never_read():
+			pass   # nothing to raise: see the header
+		elif quiet():
 			want["lamp:quiet"] = [Register.CAUTION, "lamplighter quiet", Rally.hull_reason("lamplighter")]
 		elif Rally.up("lamplighter"):
 			for l in dark():
@@ -123,7 +140,7 @@ func _draw() -> void:
 	var light := Palette.color("light")
 	var gold := Palette.color("core")
 	var frame := Palette.hull_frame()
-	var live := not Rally.failing("lamplighter")
+	var live := not quiet() and not never_read()
 	var fade := 1.0 if live else GHOST
 	# The lamps, on the outermost hairline.
 	var ls := lamps()
@@ -152,7 +169,9 @@ func _draw() -> void:
 	var caps := "NO REPORT"
 	if n > 0:
 		caps = "ALL LIT" if lit == n else "%d DARK" % (n - lit)
-	if not live:
+	if never_read():
+		caps = "NO REPORT"
+	elif not live:
 		caps = "REPORT QUIET"
 	_centred(font, "LAMPLIGHTER", c + Vector2(0, -27), 8, Palette.dim(light, 0.5))
 	_centred(Palette.DISPLAY, count, c + Vector2(0, -2), 30, Palette.dim(light, 0.95 if live else 0.4))

@@ -11,6 +11,15 @@ var _headless := false
 var _src: SyntheticRallySource
 
 
+class Silent extends RallySource:
+	func start() -> void:
+		pass
+	func stop() -> void:
+		pass
+	func source_name() -> String:
+		return "silent"
+
+
 func _ready() -> void:
 	OS.low_processor_usage_mode = false
 	var main: Node = load("res://scenes/main.tscn").instantiate()
@@ -33,6 +42,25 @@ func _ready() -> void:
 	var dial = b.get_node("Dial")
 	_check(b in hull.stowed and not b.visible, "no rally: stowed")
 	_check(hull.arrangement().get("lamplighter") == "right:1", "its slot is right:1, under NERViewer")
+
+	# The reporter not running: the helper's lines say so from the first.
+	# Never read is no fault: NO REPORT, ghosted, no rabbits, nothing raised.
+	var script_src := SyntheticRallySource.new()   # not started: only its lines
+	Rally.use_source(Silent.new())
+	var none: Dictionary = script_src.state_at(0.0)
+	script_src.free()
+	none["lamplighter"] = {"up": false, "reason": "no lamplighter report at ~/.local/state/lamplighter/health.json"}
+	Rally.ingest(none)
+	Rally.interval = 0.01   # well past any grace
+	await _seconds(1.0)
+	_check(dial.never_read() and not dial.quiet(), "never read: not quiet")
+	_check(not b.failing and _keys().is_empty(), "never read: no rabbits, nothing raised (%s)" % [_keys().keys()])
+	_check(Register.fault("lamplighter") == Register.CALM and b.fault == Register.CALM,
+		"never read: the Register holds nothing of the lamplighter's, its frame stays cool")
+	var never: Array = dial.lines(false).map(func(l): return l[0])
+	_check(never.size() == 2 and never[1] == "NEVER READ", "never read: why, and NEVER READ (%s)" % [never])
+	await _shot("never_read")
+	Rally.interval = 2.0
 
 	_src = Rally.use_synthetic("calm")
 	_src.seek(10.0)
@@ -75,7 +103,7 @@ func _ready() -> void:
 		"lamplighter": {"up": false, "reason": "the lamplighter's report is 4 min old"}})
 	Rally.interval = 0.01
 	await _frames(4)
-	_check(Rally.failing("lamplighter") and b.failing, "a stale report: failing, rabbits")
+	_check(dial.quiet() and b.failing, "a report read, then silent past its grace: quiet, rabbits")
 	_check(_keys().has("lamp:quiet"), "the lamplighter quiet is proposed")
 	var stale: Array = dial.lines(false).map(func(l): return l[0])
 	_check(stale[0] == "THE LAMPLIGHTER'S REPORT IS 4 MIN OLD" and stale[1].begins_with("AS OF "), "why, then as of (%s)" % [stale])
