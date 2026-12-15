@@ -420,6 +420,30 @@ drag stays locked and a still desktop never pays for 60. Minimized
 drops to 3. The saving against the first build is that 60 is no longer
 held for as long as zen is on.
 
+Rally mode (YGG-22), measured 2026-12-15 on Murph (5900X, RTX A4000,
+Linux), windowed at 30 with the live workspace, three rounds of 30 s
+each, alternated in one session (`tools/bench.tscn -- --seconds 30`,
+with `--voyage`, `--rally-scripted calm` or `--rally`). On Linux the
+bench now reads its CPU from /proc at 1/100 s: procps' `ps` prints whole
+seconds, so a 20 s run could only say 0, 5 or 10%.
+
+| | out of rally mode | rally mode, synthetic calm | rally mode, live |
+|---|---|---|---|
+| at rest | 5.9, 5.6, 5.4 (mean 5.6%) | 7.3, 6.3, 6.6 (mean 6.7%) | 6.2% (one run) |
+| Voyage flying | 9.3, 7.2, 9.0 (mean 8.5%) | 6.5, 7.8, 6.7 (mean 7.0%) | 8.3% (one run) |
+
+At rest rally mode costs about a point of a core: the crown's second
+lines (redrawn once a minute, as the signature carries them) and a
+synthetic state line every 2 s, where the live feed sends one every 10
+to 30 s, so the synthetic is the pessimistic case. Under Voyage the
+movements' own swing between runs (two points) is larger than rally
+mode's cost, and the means fall the wrong way round: no difference can
+be read there. The yggrally helper, a process of its own and not in
+these numbers, used under one clock tick in 60 s, its children
+included (below 0.02%). The bridge's journey (M5, YGG-11/14/15/20) is
+not yet on main and is not in these numbers; it is to be benched again
+when it lands.
+
 ## The workspace helper
 
 `yggapps` prints one JSON line per interval (2 s): `{"t", "interval",
