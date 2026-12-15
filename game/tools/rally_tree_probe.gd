@@ -105,6 +105,53 @@ func _ready() -> void:
 	tree._grow_named_twigs(nb, team, 0.1)
 	_check("named sessions adopt twigs grown unnamed, none doubled", nb.twigs.size() == 2 and nb.twig_names[0] == "x")
 
+	# YGG-21 (a): `succeeds` a read late, after the successor grew its own branch.
+	src = _play(tree, "restart", 18.0)
+	tree._lay_out()
+	var old_b = tree._branches.get("steely-ridge")
+	src.seek(20.0)
+	var heir = Rally.apps["keen-ridge"]
+	var said: String = heir.succeeds
+	heir.succeeds = ""
+	_settle(tree, 20)
+	tree._lay_out()
+	_check("without succeeds the session grows a young branch of its own", tree._branches.has("keen-ridge") and tree._branches["keen-ridge"] != old_b)
+	var young_bough: Line2D = tree._boughs.get("keen-ridge")
+	heir.succeeds = said
+	tree._sync(0.1)
+	_check("when succeeds arrives it takes the predecessor's branch", tree._branches.get("keen-ridge") == old_b and not tree._branches.has("steely-ridge"))
+	_check("and the young branch's bough goes", young_bough == null or young_bough.is_queued_for_deletion())
+
+	# YGG-21 (b): never more than MAX_TWIGS, however many fade out meanwhile.
+	var mb = tree._branches["balmy-earwig"]
+	var mt = Rally.apps["balmy-earwig"]
+	var gone: Array[String] = []
+	var fresh := PackedStringArray()
+	for i in TREE.MAX_TWIGS:
+		gone.append("old%d" % i)
+		fresh.append("new%d" % i)
+	mb.twigs.assign([])
+	for i in TREE.MAX_TWIGS:
+		mb.twigs.append(0.5)
+	mb.twig_names.assign(gone)
+	mt.session_names = fresh
+	mt.windows = TREE.MAX_TWIGS + 3
+	tree._grow_named_twigs(mb, mt, 0.1)
+	_check("new sessions arriving while old ones fade stay within MAX_TWIGS", mb.twigs.size() <= TREE.MAX_TWIGS)
+	_check("and every new session has its twig", _all(Array(fresh), func(n): return mb.twig_names.has(n)))
+
+	# YGG-21 (c): two live names on one spot: the farther moves, none hides.
+	src = _play(tree, "calm", 20.0)
+	var p1 = tree._branches["deft-pelican"]
+	var p2 = tree._branches["steely-ridge"]
+	p2.az = p1.az
+	p2.el = p1.el
+	p2.reach = p1.reach
+	tree._lay_out()
+	var placed: Array = tree._place_labels()
+	_check("two live names on one spot: neither is hidden", not placed[0].has("deft-pelican") and not placed[0].has("steely-ridge"))
+	_check("one of them is nudged clear", placed[1].has("deft-pelican") or placed[1].has("steely-ridge"))
+
 	# Out of rally mode nothing changes: the bud is the frontmost app.
 	Rally.stop()
 	tree.set_source(Workspace, false)

@@ -233,8 +233,13 @@ func _sync(dt: float) -> void:
 func _succeed(alive: Array) -> void:
 	for app in alive:
 		var old := str(app.succeeds)
-		if old.is_empty() or old == app.id or _branches.has(app.id) or not _branches.has(old):
+		if old.is_empty() or old == app.id or not _branches.has(old):
 			continue
+		# `succeeds` can come a read after the session first appears, by
+		# which time it has grown a young branch of its own: that one goes,
+		# and the session takes its predecessor's as if it had come at once.
+		if _branches.has(app.id):
+			_drop_branch(app.id)
 		var b: Branch = _branches[old]
 		_branches.erase(old)
 		_branches[app.id] = b
@@ -247,6 +252,16 @@ func _succeed(alive: Array) -> void:
 		if k >= 0:
 			b.twig_names[k] = str(app.id)
 			b.twigs[k] = 0.0
+
+
+## Forget one branch, bough and all.
+func _drop_branch(id: String) -> void:
+	_branches.erase(id)
+	var bough: Line2D = _boughs.get(id)
+	if bough != null:
+		_boughs.erase(id)
+		bough.queue_free()
+	_geom_key = []
 
 
 ## The id a branch first grew for, or the app's own.
@@ -273,6 +288,8 @@ func _grow_named_twigs(b: Branch, app, dt: float) -> void:
 		var k := b.twig_names.find(n)
 		if k < 0:
 			k = _free_twig(b, names, live)
+			if k < 0:
+				continue
 			b.twig_names[k] = n
 		live[k] = true
 	for k in b.twig_names.size():
@@ -282,9 +299,11 @@ func _grow_named_twigs(b: Branch, app, dt: float) -> void:
 			live[k] = true
 			unnamed -= 1
 	while unnamed > 0:
-		b.twigs.append(0.0)
-		b.twig_names.append("")
-		live[b.twigs.size() - 1] = true
+		var k := _free_twig(b, names, live)
+		if k < 0:
+			break
+		b.twig_names[k] = ""
+		live[k] = true
 		unnamed -= 1
 	for k in b.twigs.size():
 		var g: float = b.twigs[k]
@@ -298,7 +317,9 @@ func _grow_named_twigs(b: Branch, app, dt: float) -> void:
 
 ## A place for a new session's twig: an unnamed one (grown while the
 ## roster went unread), else a withered one no living session holds, else a
-## new one at the end.
+## new one at the end while there are fewer than MAX_TWIGS, else the most
+## withered of those still fading out (it starts over); -1 if every place is
+## a living session's.
 func _free_twig(b: Branch, names: Array, live: Dictionary) -> int:
 	for k in b.twigs.size():
 		if b.twig_names[k].is_empty() and not live.has(k):
@@ -306,9 +327,17 @@ func _free_twig(b: Branch, names: Array, live: Dictionary) -> int:
 	for k in b.twigs.size():
 		if b.twigs[k] <= 0.0 and not live.has(k) and not names.has(b.twig_names[k]):
 			return k
-	b.twigs.append(0.0)
-	b.twig_names.append("")
-	return b.twigs.size() - 1
+	if b.twigs.size() < MAX_TWIGS:
+		b.twigs.append(0.0)
+		b.twig_names.append("")
+		return b.twigs.size() - 1
+	var best := -1
+	for k in b.twigs.size():
+		if not live.has(k) and not names.has(b.twig_names[k]) and (best < 0 or b.twigs[k] < b.twigs[best]):
+			best = k
+	if best >= 0:
+		b.twigs[best] = 0.0
+	return best
 
 
 ## The ghosts that stay: of the quit apps that were open a while, the
@@ -589,7 +618,9 @@ func _draw_crown() -> void:
 		var w := _font.get_string_size(ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
 		c.draw_string(_font, _os + Vector2(-16.0 - w, 14.0), ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE,
 			Palette.dim(light, minf(1.0, 0.4 * up)))
-	var yielded := _yielded_labels()
+	var placed := _place_labels()
+	var yielded: Dictionary = placed[0]
+	var nudged: Dictionary = placed[1]
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
@@ -658,6 +689,9 @@ func _draw_crown() -> void:
 		if yielded.has(app.id):
 			continue
 		var lab: Dictionary = _label(entry)
+		if nudged.has(app.id):
+			lab.at += nudged[app.id]
+			lab.sub_at += nudged[app.id]
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A hidden app's name is lifted less: it stays a step below.
 		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
@@ -702,9 +736,22 @@ func _label(entry: Array) -> Dictionary:
 ## to a live team, and of two alike the farther yields. Out of rally mode
 ## names are left as they always were.
 func _yielded_labels() -> Dictionary:
+	return _place_labels()[0]
+
+
+## Where each name goes in rally mode: [hidden, nudged], ids to true and
+## ids to an offset. Names are placed nearest and live first. One that
+## would sit over a name already placed moves up or down by its own height
+## until it is clear, up to NUDGES steps either way: a live team's name is
+## never hidden for want of room, since nothing on screen goes unexplained.
+## A ghost's name only gives way: it is a memory, and moving it would put
+## it beside a branch not its own.
+const NUDGES := 3
+func _place_labels() -> Array:
 	var out := {}
+	var nudged := {}
 	if not _rally:
-		return out
+		return [out, nudged]
 	var shown: Array = []   # [rank, rect, id], drawn ones
 	var ranked: Array = []
 	for entry in _laid:
@@ -715,16 +762,32 @@ func _yielded_labels() -> Dictionary:
 		ranked.append([(2.0 if app.alive else 0.0) + float(entry[5]), _label(entry).rect.grow(2.0), app.id])
 	ranked.sort_custom(func(p, q): return p[0] > q[0])
 	for r in ranked:
-		var clear := true
-		for s in shown:
-			if r[1].intersects(s[1]):
-				clear = false
+		var app = source.apps.get(r[2])
+		var steps: Array = [0.0]
+		if app != null and app.alive:
+			for i in range(1, NUDGES + 1):
+				steps.append(-float(i))
+				steps.append(float(i))
+		var placed := false
+		for st in steps:
+			var off := Vector2(0.0, st * r[1].size.y)
+			var rect: Rect2 = Rect2(r[1].position + off, r[1].size)
+			if not _overlaps(rect, shown):
+				shown.append([r[0], rect, r[2]])
+				if st != 0.0:
+					nudged[r[2]] = off
+				placed = true
 				break
-		if clear:
-			shown.append(r)
-		else:
+		if not placed:
 			out[r[2]] = true
-	return out
+	return [out, nudged]
+
+
+static func _overlaps(rect: Rect2, shown: Array) -> bool:
+	for s in shown:
+		if rect.intersects(s[1]):
+			return true
+	return false
 
 
 ## A team's second line, uppercase as its name: the claim and how long it
