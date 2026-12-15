@@ -44,6 +44,7 @@ const DESIGN := Vector2i(1440, 900)
 
 const BLOCK := preload("res://scenes/hull/sigil_block.tscn")
 const CLOCK := preload("res://scenes/blocks/clock.tscn")
+const WATCHMAN := preload("res://scenes/blocks/watchman.gd")
 const NERVIEWER_DOCK := preload("res://scenes/hull/nerviewer_dock.gd")
 const KEY_CARD := preload("res://scenes/hull/key_card.gd")
 const Paths := preload("res://scripts/paths.gd")
@@ -85,6 +86,10 @@ var _hud_alpha := 1.0
 var _tree_alpha := 1.0
 var _chrono_alpha := 1.0
 var _chrono: SigilBlock
+## The rally's instruments (YGG-7): shown while Rally has a source (the
+## rally mode, M2), stowed otherwise; their slots are kept either way.
+var _watchman: SigilBlock
+var _rally_alpha := 0.0
 var _key_card: Node2D
 ## Zen's record (scripts/zen.gd): what the desk had before zen, so zen
 ## can hand it back exactly, and whether the desk has zen now. The desk
@@ -200,6 +205,21 @@ func _dock_blocks() -> void:
 	nerv.get_node("Content").add_child(waiting)
 	hull.dock(nerv, "right", 0)
 	_place_from_prefs(nerv, "right", 0)
+	# The watchman: under the chrono, its queue on the arcs ring.
+	_watchman = BLOCK.instantiate()
+	_watchman.title = "watchman"
+	_watchman.seed = 11
+	_watchman.size = Vector2(200, 200)
+	_watchman.quiet_arcs = true
+	var dial := WATCHMAN.new()
+	dial.name = "Dial"
+	dial.block = _watchman
+	_watchman.add_child(dial)
+	hull.dock(_watchman, "left", 1)
+	_place_from_prefs(_watchman, "left", 1)
+	_watchman.visible = false
+	hull.stowed.append(_watchman)
+	Rally.changed.connect(_on_rally_source)
 	hull.arranged.connect(_save_prefs)
 	if not persist:
 		return  # the shots tool must not launch or dock the real NERViewer
@@ -621,6 +641,17 @@ func _swap_tree(dt: float) -> void:
 
 ## The chrono alone: it fades like the HUD, keeps its slot, and gives its
 ## disc back to the desktop while it is away.
+## The rally's instruments come out while a source runs, and go when it stops.
+func _on_rally_source() -> void:
+	var on := Rally.source() != null
+	if _watchman == null or (_watchman in hull.stowed) != on:
+		return
+	hull.stowed.erase(_watchman)
+	if not on:
+		hull.stowed.append(_watchman)
+	_update_passthrough()
+
+
 func set_chrono(on: bool) -> void:
 	chrono_shown = on
 	if _chrono:
@@ -811,6 +842,10 @@ func _process(dt: float) -> void:
 		_chrono_alpha = move_toward(_chrono_alpha, 1.0 if chrono_shown else 0.0, dt / STOW)
 		_chrono.modulate.a = _chrono_alpha
 		_chrono.visible = _chrono_alpha > 0.0
+	if _watchman:
+		_rally_alpha = move_toward(_rally_alpha, 1.0 if Rally.source() != null else 0.0, dt / STOW)
+		_watchman.modulate.a = _rally_alpha
+		_watchman.visible = _rally_alpha > 0.0
 	# The usable screen changes when the menu bar hides or the display
 	# changes; over the desktop, keep covering all of it.
 	_screen_timer -= dt

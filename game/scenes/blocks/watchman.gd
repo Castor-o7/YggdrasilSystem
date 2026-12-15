@@ -1,0 +1,223 @@
+extends Node2D
+## The watchman's instrument (YGG-7; docs/rally-bridge/03-instruments.md (a)).
+## A child of its SigilBlock, drawn in the block's coordinates.
+##
+##   arcs ring    one arc per submission waiting, oldest first from twelve
+##                o'clock; `light` until the watchman has read it, then gold.
+##                An unread arc older than OLD thickens; colour stays for read.
+##   outer ring   the stall clock: how far the quietest claimed team is into
+##                the stall window (Rally's `stalls.window_ms`, which adapts,
+##                roadmap answer 13). At the end of it that team has stalled;
+##                the sweep is the one hairline that warms to caution then.
+##   centre       the count waiting, and one caps line.
+##   under        up to three lines: two waiting rows, then the quietest team
+##                or, with the service down, why and how long ago it was read.
+##
+## It also proposes to the Register what the watchman would raise: the
+## service or Marshal down (critical), every team waiting (critical), a
+## stall row or the operator needed (caution). Every proposal says why.
+##
+## Drawn on change: when Rally changes, or the sweep moves a degree. Never
+## the network: everything comes from the Rally autoload.
+
+const OWNER := "watchman"
+const OLD := 10.0 * 60.0          # an unread arc this old thickens (the digest's M)
+const MAX_DISCRETE := 6           # past this the arcs share the circle
+const GAP_DEG := 4.0
+const LINES := 3
+const SWEEP_STEP := deg_to_rad(1.0)
+const STALL_WHY := {
+	"missed_check_in": "no record in the stall window",
+	"declared_blocked": "declared blocked",
+	"out_of_work": "out of assigned work",
+	"cant_be_woken_with_claim": "holds a claim, can't be woken",
+}
+
+var block: SigilBlock
+var _sweep := -1.0                # 0..1 as last drawn; below 0, none
+var _proposed: Dictionary = {}    # Register keys this instrument holds
+
+
+func _ready() -> void:
+	Rally.changed.connect(_on_rally)
+	Palette.changed.connect(queue_redraw)
+	# Deferred: the block is still adding its children while this one readies.
+	_on_rally.call_deferred()
+
+
+func _process(_dt: float) -> void:
+	# The sweep moves with the clock between reads: redraw a degree at a time.
+	var s := _stall_sweep()
+	if absf(s - _sweep) * TAU >= SWEEP_STEP or (s < 0.0) != (_sweep < 0.0):
+		queue_redraw()
+
+
+func _on_rally() -> void:
+	_propose()
+	var failing := active() and not Rally.up("service")
+	if block != null and block.failing != failing:
+		block.failing = failing
+	queue_redraw()
+
+
+## Whether there is a rally to watch: a source runs.
+static func active() -> bool:
+	return Rally.source() != null
+
+
+# --- What it says -------------------------------------------------------------
+
+## The quietest claimed, not resting team: [name, seconds quiet, window s].
+func _quietest() -> Array:
+	var window := float(Rally.state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
+	var best := ["", -1.0, window]
+	var now := Time.get_unix_time_from_system()
+	for id in Rally.apps:
+		var team = Rally.apps[id]
+		if not team.alive or team.resting or team.claim_since <= 0.0:
+			continue
+		var since: float = team.last_record if team.last_record > 0.0 else team.claim_since
+		var quiet := now - since
+		if quiet > best[1]:
+			best = [team.name, quiet, window]
+	return best
+
+
+func _stall_sweep() -> float:
+	if not active() or not Rally.up("service"):
+		return -1.0
+	var q := _quietest()
+	if q[1] < 0.0:
+		return -1.0
+	return clampf(q[1] / maxf(q[2], 1.0), 0.0, 1.0)
+
+
+func _rows() -> Array:
+	return Rally.state.get("waiting", {}).get("rows", [])
+
+
+func _propose() -> void:
+	var want := {}
+	if active():
+		if not Rally.up("service"):
+			want["rally:service"] = [Register.CRITICAL, "rally unreachable", Rally.reason("service")]
+		else:
+			var stalls: Dictionary = Rally.state.get("stalls", {})
+			for row in stalls.get("rows", []):
+				var r := str(row.get("row", ""))
+				var team := str(row.get("team", ""))
+				if r == "every_team_waiting":
+					want["rally:all-waiting"] = [Register.CRITICAL, "every team waiting", "nothing moving in the stall window"]
+				elif team != "":
+					want["rally:stall:%s:%s" % [team, r]] = [Register.CAUTION, team, STALL_WHY.get(r, r.replace("_", " "))]
+			var urgent := int(Rally.state.get("inbox", {}).get("urgent", 0))
+			if urgent > 0:
+				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent]
+		if not Rally.up("marshal"):
+			want["rally:marshal"] = [Register.CRITICAL, "marshal unreachable", Rally.reason("marshal")]
+	for key in _proposed:
+		if not want.has(key):
+			Register.clear(key)
+	for key in want:
+		var w: Array = want[key]
+		Register.propose(key, w[0], w[1], w[2], OWNER)
+	_proposed = want
+
+
+# --- Drawing -------------------------------------------------------------------
+
+func _draw() -> void:
+	if block == null or not active():
+		return
+	var c := block.size * 0.5
+	var R := minf(block.size.x, block.size.y) * 0.5
+	var light := Palette.color("light")
+	var gold := Palette.color("core")
+	var service := Rally.up("service")
+	var rows := _rows()
+	# The queue, on the arcs ring.
+	var r := block.ring_radius("arcs")
+	var n := rows.size()
+	if n > 0:
+		var span := TAU / float(maxi(n, MAX_DISCRETE))
+		var gap := deg_to_rad(GAP_DEG) if n <= MAX_DISCRETE else 0.0
+		for i in n:
+			var row: Dictionary = rows[i]
+			var read := row.has("read_commit")
+			var old := float(row.get("age_ms", 0)) / 1000.0 >= OLD and not read
+			var a0 := -PI / 2.0 + span * i + gap * 0.5
+			var col := gold if read else light
+			if not service:
+				col = Palette.dim(col, 0.35)   # last known, dated by the lines below
+			draw_arc(c, r, a0, a0 + span - gap, 24, Palette.dim(col, 0.85), 3.0 if old else 1.6, true)
+	# The stall clock, on the outermost hairline.
+	var s := _stall_sweep()
+	_sweep = s
+	if s > 0.0:
+		var warm := s >= 1.0
+		var col := Palette.color("caution") if warm else gold
+		draw_arc(c, R - 1.0, -PI / 2.0, -PI / 2.0 + TAU * s, maxi(8, int(96 * s)), Palette.dim(col, 0.8), 1.4, true)
+	# The centre.
+	var font := Palette.FONT
+	var count := str(int(Rally.state.get("waiting", {}).get("count", n))) if Rally.state.has("waiting") else "–"
+	var reads := 0
+	for row in rows:
+		if row.has("read_commit"):
+			reads += 1
+	var caps := "WAITING · %d READ" % reads if service else "RALLY DOWN"
+	# Three rows that never meet: the name, the numeral, the caps line.
+	_centred(font, "WATCHMAN", c + Vector2(0, -27), 8, Palette.dim(light, 0.5))
+	_centred(Palette.DISPLAY, count, c + Vector2(0, -2), 30, Palette.dim(light, 0.95 if service else 0.4))
+	_centred(font, caps, c + Vector2(0, 27), 8, Palette.dim(gold if service else Palette.color("alarm"), 0.8))
+	# Under the disc.
+	var y := block.size.y + 14.0
+	for line in _lines(rows, service):
+		draw_string(font, Vector2(c.x - R + 8.0, y), _fit(font, line[0], 2.0 * R - 16.0, 9), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
+		y += 13.0
+
+
+## [text, colour] for each line under the disc, at most LINES.
+func _lines(rows: Array, service: bool) -> Array:
+	var out := []
+	var dim := Palette.dim(Palette.color("light"), 0.55)
+	var gold := Palette.dim(Palette.color("core"), 0.8)
+	if not service:
+		var age := Rally.age("waiting")
+		out.append(["RALLY UNREACHABLE", Palette.dim(Palette.color("alarm"), 0.75)])
+		out.append([Rally.reason("service").to_upper(), Palette.dim(Palette.color("alarm"), 0.6)])
+		out.append(["LAST READ " + (_dur(age) + " AGO" if age < INF else "NEVER"), dim])
+		return out
+	for row in rows.slice(0, LINES - 1):
+		var story := str(row.get("story", ""))
+		if int(row.get("part", 0)) > 0:
+			story += " P%d" % int(row["part"])
+		if row.has("read_commit"):
+			out.append(["%s · READ @%s" % [story, str(row["read_commit"]).left(7)], gold])
+		else:
+			out.append(["%s · WAITING %s" % [story, _dur(float(row.get("age_ms", 0)) / 1000.0)], dim])
+	var q := _quietest()
+	if q[1] >= 0.0:
+		out.append(["QUIETEST %s %s / %s" % [str(q[0]).to_upper(), _dur(q[1]), _dur(q[2])], dim])
+	return out.slice(0, LINES)
+
+
+func _centred(font: Font, text: String, at: Vector2, size: int, col: Color) -> void:
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	draw_string(font, at + Vector2(-w * 0.5, size * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+## One line, never clipped mid-letter: cut with an ellipsis to fit.
+static func _fit(font: Font, text: String, width: float, size: int) -> String:
+	if font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x <= width:
+		return text
+	while text.length() > 1 and font.get_string_size(text + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
+		text = text.left(-1)
+	return text.strip_edges() + "…"
+
+
+static func _dur(s: float) -> String:
+	if s < 60.0:
+		return "%dS" % int(s)
+	if s < 3600.0:
+		return "%dM" % int(s / 60.0)
+	return "%dH%02d" % [int(s / 3600.0), int(fmod(s, 3600.0) / 60.0)]

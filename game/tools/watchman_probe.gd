@@ -1,0 +1,100 @@
+extends Node
+## The watchman's instrument (YGG-7) against the synthetic rally: what it
+## shows and what it proposes to the Register, asserted in each scenario,
+## and photographed when run windowed (screenshots/watchman/):
+##   godot --path game res://tools/watchman_probe.tscn
+## Headless it checks and skips the shots. Exits 1 on any failure.
+
+var _fails := 0
+var _dir := ""
+var _headless := false
+
+
+func _ready() -> void:
+	OS.low_processor_usage_mode = false
+	var main: Node = load("res://scenes/main.tscn").instantiate()
+	main.persist = false
+	add_child(main)
+	await _frames(10)
+	_headless = DisplayServer.get_name() == "headless"
+	_dir = ProjectSettings.globalize_path("res://../screenshots/watchman")
+	if not _headless:
+		DirAccess.make_dir_recursive_absolute(_dir)
+	var hull: Node = main.get_node("Hull")
+	var w: SigilBlock = null
+	for c in hull.get_children():
+		if c is SigilBlock and c.title == "watchman":
+			w = c
+	_check(w != null, "the watchman is docked")
+	_check(w in hull.stowed and not w.visible, "no rally: stowed")
+	_check(hull.arrangement().get("watchman") == "left:1", "its slot is left:1")
+
+	var src := Rally.use_synthetic("calm")
+	src.seek(10.0)
+	await _seconds(1.0)   # the fade in
+	_check(not (w in hull.stowed) and w.visible, "calm: out of the stow")
+	_check(Register.level() == Register.CALM, "calm: nothing proposed")
+	_check(not w.failing, "calm: no rabbits")
+	await _shot("calm")
+
+	src = Rally.use_synthetic("caution")
+	src.seek(30.0)
+	await _frames(6)
+	var keys := _keys()
+	_check(keys.has("rally:operator"), "caution: the operator needed is proposed")
+	_check(keys.has("rally:stall:vibrant-gull:missed_check_in"), "caution: vibrant-gull's stall is proposed")
+	_check(Register.level() == Register.CAUTION and w.fault == Register.CAUTION, "caution: the watchman is the instrument at fault")
+	await _shot("caution")
+	src.seek(60.0)
+	await _frames(6)
+	_check(not _keys().has("rally:operator"), "caution: the need clears when the inbox does")
+
+	src = Rally.use_synthetic("service_down")
+	src.seek(20.0)
+	await _frames(6)
+	_check(_keys().has("rally:service"), "service down: proposed")
+	_check(Register.level() == Register.CRITICAL, "service down: critical")
+	_check(w.failing, "service down: rabbits")
+	await _shot("service_down")
+	src.seek(50.0)
+	await _frames(6)
+	_check(not _keys().has("rally:service") and not w.failing, "service back: cleared")
+
+	Rally.stop()
+	await _frames(4)
+	_check(_keys().is_empty(), "stopped: every proposal withdrawn")
+	_check(w in hull.stowed, "stopped: stowed")
+	print("watchman_probe: %s (%d failed)" % ["PASS" if _fails == 0 else "FAIL", _fails])
+	get_tree().quit(1 if _fails else 0)
+
+
+## The Register's keys this instrument holds.
+func _keys() -> Dictionary:
+	var dial = null
+	for n in get_tree().root.find_children("Dial", "Node2D", true, false):
+		dial = n
+	return dial._proposed if dial != null else {}
+
+
+func _check(ok: bool, what: String) -> void:
+	print("  %s %s" % ["ok  " if ok else "FAIL", what])
+	if not ok:
+		_fails += 1
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
+
+
+func _seconds(s: float) -> void:
+	await get_tree().create_timer(s).timeout
+
+
+func _shot(name: String) -> void:
+	await _frames(6)
+	if _headless:
+		return
+	await RenderingServer.frame_post_draw
+	get_viewport().get_texture().get_image().save_png("%s/%s.png" % [_dir, name])
+	print("  wrote %s.png" % name)

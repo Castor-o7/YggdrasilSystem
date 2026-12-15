@@ -150,7 +150,10 @@ YggdrasilSystem/
                              and column slots, dock(); sigil_block.tscn:
                              SigilBlock, a magic circle (no drawn name) with a
                              Content container in the middle
-    scenes/blocks/           instruments that go inside blocks: clock
+    scenes/blocks/           instruments that go inside blocks: clock;
+                             watchman.gd, the rally's watchman (YGG-7): the
+                             queue on the arcs ring, the stall clock on the
+                             outer ring, its proposals to the Register
     scenes/hull/nerviewer_dock.gd  measures the NERViewer sigil, writes the
                              dock file, launches NERViewer, cleans up
     scenes/hull/band.gd      the register's caution band (Eva's ledger device);
@@ -168,6 +171,8 @@ YggdrasilSystem/
                              frame either side of each boundary (review)
     tools/register_probe.tscn/.gd the register's rules, and shots of calm,
                              caution and critical in screenshots/register/
+    tools/watchman_probe.tscn/.gd the watchman against the synthetic rally,
+                             shots in screenshots/watchman/
     tools/voyage_sim.tscn/.gd eight hours of Voyage headless, grammar checked
 ```
 

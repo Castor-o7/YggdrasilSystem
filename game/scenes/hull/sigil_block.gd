@@ -43,6 +43,13 @@ var bare := false:
 			bare = v
 			queue_redraw()
 @export var seed := 1
+## The arcs ring without its three gold arcs (its ticks stay): for an
+## instrument that draws its own data on that ring (the watchman's queue).
+var quiet_arcs := false:
+	set(v):
+		if v != quiet_arcs:
+			quiet_arcs = v
+			_redraw_rings()
 ## Failing: the instrument's source is gone (NERViewer not running after
 ## its launch grace, say). Bugs appear: rabbits on the disc's floor.
 var failing := false:
@@ -110,6 +117,8 @@ func _ready() -> void:
 
 
 func _redraw_rings() -> void:
+	if _ring_nodes.is_empty():
+		return
 	for ring in _ring_nodes:
 		ring.queue_redraw()
 
@@ -134,6 +143,15 @@ func _fit_content() -> void:
 	var side := r * 1.5
 	content.position = size * 0.5 - Vector2(side, side) * 0.5
 	content.size = Vector2(side, side)
+
+
+## The radius of a ring of RINGS by its kind ("glyphs", "inscription",
+## "arcs"), in this block's coordinates about its centre.
+func ring_radius(kind: String) -> float:
+	for ring in RINGS:
+		if ring["kind"] == kind:
+			return _outer_radius() - ring["inset"]
+	return _outer_radius()
 
 
 func _outer_radius() -> float:
@@ -218,6 +236,8 @@ func _draw_ring(ci: CanvasItem, ring: Dictionary) -> void:
 			_inscription.draw(ci, c, r, 0.0, INSCRIPTION_HEIGHT, Palette.dim(light, 0.7))
 			ci.draw_arc(c, r - 7.0, 0.0, TAU, 128, Palette.dim(frame, 0.16), 1.0, true)
 		"arcs":
+			if quiet_arcs:
+				return
 			for k in 3:
 				var a0 := TAU * float(k) / 3.0
 				ci.draw_arc(c, r, a0, a0 + deg_to_rad(74.0), 32, Palette.dim(gold, 0.5), 1.2, true)
