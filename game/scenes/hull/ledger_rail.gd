@@ -21,6 +21,8 @@ extends Node2D
 
 signal redrawn
 
+const WATCHMAN := preload("res://scenes/blocks/watchman.gd")
+
 const PITCH := 14.0
 const MARGIN := 40.0        # ticks stop this far from each edge
 const TICK := [5.0, 9.0, 12.0]    # record, verify, the newest landing (all end well above the ticker)
@@ -40,6 +42,7 @@ var frame_size := Vector2.ZERO:
 var y := 0.0                # the rail's hairline, in the hull's coordinates
 var _seen: Dictionary = {}  # seq -> {change, at_ms, story}
 var _sig := ""
+var _ghost := false
 
 
 func _ready() -> void:
@@ -65,8 +68,15 @@ func _on_records(list: Array) -> void:
 	_on_changed()
 
 
+func _process(_dt: float) -> void:
+	# Failing can begin between lines (a dead helper sends none).
+	if active() and Rally.failing("service") != _ghost:
+		_on_changed()
+
+
 func _on_changed() -> void:
-	var sig := "%s|%d|%s|%s|%d" % [active(), head(), Rally.up("service"), Rally.state.get("roadmaps", []), _seen.size()]
+	_ghost = Rally.failing("service")
+	var sig := "%s|%d|%s|%s|%d" % [active(), head(), _ghost, Rally.state.get("roadmaps", []), _seen.size()]
 	if sig != _sig:
 		_sig = sig
 		queue_redraw()
@@ -98,7 +108,8 @@ func newest_landing() -> int:
 func _draw() -> void:
 	if not active() or frame_size == Vector2.ZERO or head() <= 0:
 		return
-	var service := Rally.up("service")
+	# Past two intervals down: the ghost register, dimmed and dated.
+	var service := not Rally.failing("service")
 	var frame := Palette.hull_frame()
 	var cool := Palette.color("cool")
 	var gold := Palette.color("core")
@@ -158,8 +169,7 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 	var left := MARGIN
 	var head_text := "LEDGER %s" % _thousands(head())
 	if not service:
-		var age := Rally.age("ledger")
-		head_text += " · LAST READ %s" % ("%dM AGO" % int(age / 60.0) if age < INF else "NEVER")
+		head_text += " · " + WATCHMAN.as_of(Rally.read_at("ledger"))
 	draw_string(font, Vector2(left, base), head_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Palette.dim(light, 0.6 if service else 0.4))
 	left += font.get_string_size(head_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 24.0
 	var right := frame_size.x - MARGIN

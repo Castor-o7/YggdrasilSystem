@@ -178,6 +178,8 @@ YggdrasilSystem/
                              shots in screenshots/watchman/
     tools/ledger_probe.tscn/.gd the ledger rail against the synthetic rally
                              played fast, shots in screenshots/ledger/
+    tools/failure_probe.tscn/.gd failure rendering against the synthetic
+                             rally, shots in screenshots/failure/
     tools/voyage_sim.tscn/.gd eight hours of Voyage headless, grammar checked
 ```
 
@@ -589,6 +591,15 @@ rally 0xC, with a state line every 2 s and a record every 7 s:
   40 s, and the rally closes at 80 s.
 - `restart`: at 20 s steely-ridge's session restarts as keen-ridge, which
   succeeds it and keeps its claim.
+
+**Failure** (YGG-19, 01-data-feed.md). A section whose source has been
+down more than two intervals is `failing(section)`: the instrument that
+reads it gets rabbits, its last known values dim to the ghost register and
+say "AS OF 14:33", and the watchman proposes it to the Register. A blip
+shorter than that shows nothing. `down_for(section)` dates the outage from
+the line's `since_ms` where it has one. When the feed itself is the fault
+(the helper missing, exited or silent), `hull_reason` gives only "the
+rally feed is lost"; the full reason is `feed_fault()`, on the help card.
 
 `seek(t)` jumps to a moment. `tools/rally_probe.tscn` checks the whole
 contract headless against every scenario and exits 1 on any failure.

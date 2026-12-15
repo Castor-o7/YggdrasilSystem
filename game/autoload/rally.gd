@@ -100,7 +100,7 @@ func _process(dt: float) -> void:
 	if clock - _last_line > STALL_INTERVALS * interval:
 		_stalled = true
 		var why := "no word from %s in %d s" % [_source.source_name(), int(clock - _last_line)]
-		_set_down("service", why)
+		_set_down("service", why, 0.0, true)
 		_lose_teams()
 		stalled.emit(why)
 		changed.emit()
@@ -150,7 +150,7 @@ func stop() -> void:
 	set_process(false)
 	_last_line = -1.0
 	_stalled = false
-	_set_down("service", "stopped")
+	_set_down("service", "stopped", 0.0, true)
 	_lose_teams()
 	changed.emit()
 
@@ -160,7 +160,7 @@ func source() -> RallySource:
 
 
 func _on_failed(reason: String) -> void:
-	_set_down("service", reason)
+	_set_down("service", reason, 0.0, true)
 	_lose_teams()
 	failed.emit(reason)
 	changed.emit()
@@ -196,6 +196,51 @@ func age(section: String) -> float:
 	return clock - float(_got[section])
 
 
+## Failure rendering (YGG-19, 01-data-feed.md "Failure"): how long a
+## section's source has been down, in seconds; 0 while up.
+func down_for(section: String) -> float:
+	var s: Dictionary = _up.get(FROM.get(section, section), {})
+	if s.get("up", false) or not s.has("since_unix"):
+		return 0.0
+	return maxf(0.0, Time.get_unix_time_from_system() - float(s["since_unix"]))
+
+
+## Down past two of its intervals: the instrument that reads it fails
+## (rabbits) and its last known values go to the ghost register. A blip of
+## one missed read does neither.
+func failing(section: String) -> bool:
+	if _source == null or up(section):
+		return false
+	return down_for(section) > 2.0 * interval or not _got.has(section)
+
+
+## What the hull may say about a section that is down: the reason the feed
+## read (the service refused, Marshal timed out), or, when the feed itself
+## is the fault, only that it is lost: its detail is for the help card.
+func hull_reason(section: String) -> String:
+	var s: Dictionary = _up.get(FROM.get(section, section), {})
+	if s.get("up", false):
+		return ""
+	if s.get("feed", false):
+		return "the rally feed is lost"
+	return str(s.get("reason", "not read yet"))
+
+
+## The feed's own fault (the helper missing, exited, silent), in full, for
+## the help card; "" when the feed is fine or no rally runs.
+func feed_fault() -> String:
+	var s: Dictionary = _up.get("service", {})
+	if _source == null or s.get("up", false) or not s.get("feed", false):
+		return ""
+	return str(s.get("reason", ""))
+
+
+## Unix seconds the section was last read good, for "as of"; 0 if never.
+func read_at(section: String) -> float:
+	var a := age(section)
+	return 0.0 if a == INF else Time.get_unix_time_from_system() - a
+
+
 # --- Ingest ------------------------------------------------------------------
 
 ## One line of the feed. Public so a probe can feed lines by hand.
@@ -228,7 +273,7 @@ func _ingest_state(d: Dictionary) -> void:
 				state[section] = d[section]
 				_got[section] = clock
 	else:
-		_set_down("service", str(service.get("reason", "the service is down")))
+		_set_down("service", str(service.get("reason", "the service is down")), float(service.get("since_ms", 0)) / 1000.0)
 	for section in ["marshal", "lamplighter"]:
 		if not d.has(section) or not d[section] is Dictionary:
 			continue
@@ -238,7 +283,7 @@ func _ingest_state(d: Dictionary) -> void:
 			state[section] = s
 			_got[section] = clock
 		else:
-			_set_down(section, str(s.get("reason", "down")))
+			_set_down(section, str(s.get("reason", "down")), float(s.get("since_ms", 0)) / 1000.0)
 	if service_up and d.get("teams") is Array:
 		_ingest_teams(d["teams"])
 		state["teams"] = d["teams"]
@@ -361,7 +406,15 @@ func _set_up(src: String) -> void:
 	_up[src] = {"up": true}
 
 
-func _set_down(src: String, why: String) -> void:
+## `since_unix`: when the line says the outage began (its since_ms), else 0
+## for now (kept across repeats). `feed`: the fault is the feed itself (the
+## helper failed, went silent or was stopped), not something it read; its
+## reason belongs on the help card, never the hull (01-data-feed.md).
+func _set_down(src: String, why: String, since_unix := 0.0, feed := false) -> void:
 	var was: Dictionary = _up.get(src, {})
-	var since := clock if was.get("up", true) or not was.has("since") else float(was["since"])
-	_up[src] = {"up": false, "reason": why, "since": since}
+	var fresh: bool = was.get("up", true) or not was.has("since")
+	var since := clock if fresh else float(was["since"])
+	var at := Time.get_unix_time_from_system() if fresh else float(was.get("since_unix", Time.get_unix_time_from_system()))
+	if since_unix > 0.0:
+		at = since_unix
+	_up[src] = {"up": false, "reason": why, "since": since, "since_unix": at, "feed": feed}

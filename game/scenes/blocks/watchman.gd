@@ -34,6 +34,7 @@ const STALL_WHY := {
 }
 
 var block: SigilBlock
+var _ghost := false               # the service failing, as last drawn
 var _sweep := -1.0                # 0..1 as last drawn; below 0, none
 var _proposed: Dictionary = {}    # Register keys this instrument holds
 
@@ -46,6 +47,10 @@ func _ready() -> void:
 
 
 func _process(_dt: float) -> void:
+	# A source can cross into failing between lines (a helper that died
+	# sends none): look for it here, not only on Rally.changed.
+	if Rally.failing("service") != _ghost or (_proposed.has("rally:marshal") != Rally.failing("marshal")):
+		_on_rally()
 	# The sweep moves with the clock between reads: redraw a degree at a time.
 	var s := _stall_sweep()
 	if absf(s - _sweep) * TAU >= SWEEP_STEP or (s < 0.0) != (_sweep < 0.0):
@@ -54,7 +59,9 @@ func _process(_dt: float) -> void:
 
 func _on_rally() -> void:
 	_propose()
-	var failing := active() and not Rally.up("service")
+	# Failing only past two of the service's intervals: a blip shows nothing.
+	var failing := active() and Rally.failing("service")
+	_ghost = failing
 	if block != null and block.failing != failing:
 		block.failing = failing
 	queue_redraw()
@@ -84,7 +91,7 @@ func _quietest() -> Array:
 
 
 func _stall_sweep() -> float:
-	if not active() or not Rally.up("service"):
+	if not active() or Rally.failing("service"):
 		return -1.0
 	var q := _quietest()
 	if q[1] < 0.0:
@@ -99,9 +106,9 @@ func _rows() -> Array:
 func _propose() -> void:
 	var want := {}
 	if active():
-		if not Rally.up("service"):
-			want["rally:service"] = [Register.CRITICAL, "rally unreachable", Rally.reason("service")]
-		else:
+		if Rally.failing("service"):
+			want["rally:service"] = [Register.CRITICAL, "rally unreachable", Rally.hull_reason("service")]
+		elif Rally.up("service"):
 			var stalls: Dictionary = Rally.state.get("stalls", {})
 			for row in stalls.get("rows", []):
 				var r := str(row.get("row", ""))
@@ -113,8 +120,8 @@ func _propose() -> void:
 			var urgent := int(Rally.state.get("inbox", {}).get("urgent", 0))
 			if urgent > 0:
 				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent]
-		if not Rally.up("marshal"):
-			want["rally:marshal"] = [Register.CRITICAL, "marshal unreachable", Rally.reason("marshal")]
+		if Rally.failing("marshal"):
+			want["rally:marshal"] = [Register.CRITICAL, "marshal unreachable", Rally.hull_reason("marshal")]
 	for key in _proposed:
 		if not want.has(key):
 			Register.clear(key)
@@ -133,7 +140,9 @@ func _draw() -> void:
 	var R := minf(block.size.x, block.size.y) * 0.5
 	var light := Palette.color("light")
 	var gold := Palette.color("core")
-	var service := Rally.up("service")
+	# Past two intervals down, the last known values go to the ghost register:
+	# dimmed and dated, never blank, never guessed.
+	var service := not Rally.failing("service")
 	var rows := _rows()
 	# The queue, on the arcs ring.
 	var r := block.ring_radius("arcs")
@@ -182,10 +191,9 @@ func _lines(rows: Array, service: bool) -> Array:
 	var dim := Palette.dim(Palette.color("light"), 0.55)
 	var gold := Palette.dim(Palette.color("core"), 0.8)
 	if not service:
-		var age := Rally.age("waiting")
 		out.append(["RALLY UNREACHABLE", Palette.dim(Palette.color("alarm"), 0.75)])
-		out.append([Rally.reason("service").to_upper(), Palette.dim(Palette.color("alarm"), 0.6)])
-		out.append(["LAST READ " + (_dur(age) + " AGO" if age < INF else "NEVER"), dim])
+		out.append([Rally.hull_reason("service").to_upper(), Palette.dim(Palette.color("alarm"), 0.6)])
+		out.append([as_of(Rally.read_at("waiting")), dim])
 		return out
 	for row in rows.slice(0, LINES - 1):
 		var story := str(row.get("story", ""))
@@ -213,6 +221,15 @@ static func _fit(font: Font, text: String, width: float, size: int) -> String:
 	while text.length() > 1 and font.get_string_size(text + "…", HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > width:
 		text = text.left(-1)
 	return text.strip_edges() + "…"
+
+
+## "AS OF 14:33", local time; "NEVER READ" if it never was.
+static func as_of(unix: float) -> String:
+	if unix <= 0.0:
+		return "NEVER READ"
+	var bias := int(Time.get_time_zone_from_system().get("bias", 0)) * 60
+	var t := Time.get_datetime_dict_from_unix_time(int(unix) + bias)
+	return "AS OF %02d:%02d" % [t["hour"], t["minute"]]
 
 
 static func _dur(s: float) -> String:

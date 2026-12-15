@@ -53,6 +53,9 @@ const KEYS := {
 }
 
 var shown := false
+## The rally feed's own fault (YGG-19): its full reason lives here, on the
+## help card, and never on the hull, which says only that the feed is lost.
+var _fault := ""
 var _alpha := 0.0
 var _font: Font
 
@@ -87,10 +90,14 @@ func rect() -> Rect2:
 func _height() -> float:
 	var left: int = KEYS["display"].size() + 1 + KEYS["voyage"].size() + 1
 	var right: int = KEYS["states"].size() + 1 + KEYS["sequences"].size() + 1
-	return PAD * 2.0 + 28.0 + ROW * maxi(left, right)
+	return PAD * 2.0 + 28.0 + ROW * maxi(left, right) + (ROW * 2.5 if _fault != "" else 0.0)
 
 
 func _process(dt: float) -> void:
+	var fault := Rally.feed_fault()
+	if fault != _fault:
+		_fault = fault
+		queue_redraw()
 	var target := 1.0 if shown else 0.0
 	if _alpha == target:
 		return
@@ -116,9 +123,14 @@ func _draw() -> void:
 	var lx := r.position.x + PAD
 	var rx := lx + half + 12.0
 	var ly := _group(lx, top, "THE COCKPIT", KEYS["display"], frame, light, gold)
-	_group(lx, ly + ROW, "VOYAGE", KEYS["voyage"], frame, light, gold)
+	ly = _group(lx, ly + ROW, "VOYAGE", KEYS["voyage"], frame, light, gold)
 	var ry := _group(rx, top, "GEARS: STATES", KEYS["states"], frame, light, gold)
-	_group(rx, ry + ROW, "GEARS: SEQUENCES", KEYS["sequences"], frame, light, gold)
+	ry = _group(rx, ry + ROW, "GEARS: SEQUENCES", KEYS["sequences"], frame, light, gold)
+	if _fault != "":
+		# Under both columns, in the rows _height() added for it.
+		var fy := maxf(ly, ry) + ROW
+		draw_string(_font, Vector2(lx, fy), "THE RALLY FEED", HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(frame, _alpha))
+		draw_string(_font, Vector2(lx, fy + ROW), _fault, HORIZONTAL_ALIGNMENT_LEFT, W - PAD * 2.0, TEXT_SIZE, Palette.dim(Palette.color("alarm"), 0.85 * _alpha))
 
 
 ## A heading and its rows; returns the y below the last row.
