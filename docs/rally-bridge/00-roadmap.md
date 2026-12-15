@@ -102,16 +102,19 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
 9. **After the close:** **berthed until the next rally opens.** *(04 Q4)*
 10. **Gear keys:** **mute the bridge until backtick.** *(04 Q2)*
 11. **Parked teams:** **can return and revive on the same branch; ghosts fade when the rally ends.** *(02 Q6)*
-12. **Records ticker:** **claim, submit, verify, send-back and merge, shown by story ID only; note
-    text never appears** (it is untrusted). *(01 Q5)*
-13. **Stall window:** **20 min** (the watchman's team-check rule). **The cockpit runs
-    `rally stalls --quiet-after 20m` itself, read-only**, which gives the sweep its source. *(01 Q2, 03 Q1)*
-14. **Credential:** **its own read-only pairing** (revocable, named in logs). That is an operator
-    step for you. *(01 Q1, 03 Q3)*
-15. **The Mac:** **Murph first. The Mac shows rally state only; Marshal gets no LAN bind (it has
-    no auth); the lamps are Linux-only.** *(01 Q3, 03 Q7)*
-16. **Lamplighter data:** **the helper's `--lamps` reads systemd and probes directly**, so the
-    lamplighter publishes nothing new. *(01 Q4)*
+12. ANSWERED by Josh (relayed by soaring-oasis, 12-15): the records ticker shows open/close_rally,
+    claim, submit, verify, send_back, merge, operator_item and close_item, with no note text. *(01 Q5)*
+13. ANSWERED by Josh (relayed): the stall window ADAPTS. It is the mean of each team's last 20
+    record gaps, clamped to 15-60 min, and 30 min until 5 gaps exist. yggrally passes it to
+    `rally stalls --quiet-after`, which gives the sweep its source. *(01 Q2, 03 Q1)*
+14. ANSWERED by Josh (relayed): the cockpit shares the viewer's read-only pairing (`viewer.json`). *(01 Q1, 03 Q3)*
+15. PARTLY ANSWERED (relayed): both Marshal lines have auth (upstream OIDC, castor --tls with
+    pairing), and both are off by default. Until Josh picks an auth mode, the Mac shows rally
+    state only. **The lamps stay Linux-only.** *(01 Q3, 03 Q7)*
+16. ANSWERED by Josh (relayed): the lamplighter owns system health. yggrally passes the
+    lamplighter's report through, and a stale report is a stall in itself. The report's shape
+    is to be agreed with the lamplighter. This REPLACES M3's "lamps in the helper", which
+    becomes "lamplighter report contract". *(01 Q4)*
 17. **The digest:** **becomes a systemd user unit** that you install (agents can't write units). It
     has been dead since 11-29. *(03 Q2)*
 18. **Doc drift:** **fixed in M5.** *(04 Q6)*

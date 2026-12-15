@@ -17,7 +17,7 @@ of it was observed live. Paths are relative to `~/src/rally` (R), `~/src/marshal
 | **`rally past <seq>`** (`:399`, `:5017`, `read_past` `:3527`) | The ledger replayed to one record | **Heavy**: replays the whole ledger, and has its own rate bucket (R `src/server.rs:119-125`) | Pairing | Not for polling. Only for a scrub or replay feature, if one is ever wanted |
 | **Viewer `/api/status`** (R `src/web.rs:2042`, `:2364`) | Everything the page draws: `ledger`, `roster`, `backup`, `projects` (with `progress` and `verified`), `rally` (with `board`), `muster_summary`, `tick` (`:2413-2422`) | Free to read: the viewer already refreshes ledger and roster every 30 s and roadmaps every 5 min (`:73-75`) | **Signed-in browser session**: cookie, `Host` allowlist, `Origin`/`Sec-Fetch-Site` checks (`guard` `:2513`). The session is minted from `web-key` via a one-time code (R `docs/web.md:34-44`) | Loopback only (`:2052`), so a Mac cockpit can't reach the viewer on Murph. Missing parts read `{"available": false, "reason": "still reading it."}` (`:2368-2376`) |
 | **Viewer `/api/tick`** (`:980`, `:2535`) | The viewer's one write: ticks off an operator inbox item | — | Session plus a per-session token | **Out of bounds.** It's a write, and the bridge is read-only |
-| **`marshal-shim roster`** (M `crates/shim/src/main.rs:175`, `roster_read.rs:90`) | `{read_at, sessions:[{session_id, nickname, wake, recorded:{bound_to_connection, waiting, waiting_until}, declared:{machine, operator, activity, activity_at, last_activity_at, last_tool, current_task, project, cwd, git_branch, pid, harness, role, …}}]}` (`roster_read.rs:33-89`) | One process, one websocket subscribe, then exit. It registers nothing and doesn't appear on the roster (`:1-5`) | **None**: Marshal has no auth (M `README.md:37`) | Exits non-zero after 10 s, with "couldn't reach the daemon" or "sent no roster" (`roster_read.rs:30`, `:100-110`). `recorded` is the daemon's record and `declared` is self-reported, so neither is proof (M `README.md:381`) |
+| **`marshal-shim roster`** (M `crates/shim/src/main.rs:175`, `roster_read.rs:90`) | `{read_at, sessions:[{session_id, nickname, wake, recorded:{bound_to_connection, waiting, waiting_until}, declared:{machine, operator, activity, activity_at, last_activity_at, last_tool, current_task, project, cwd, git_branch, pid, harness, role, …}}]}` (`roster_read.rs:33-89`) | One process, one websocket subscribe, then exit. It registers nothing and doesn't appear on the roster (`:1-5`) | **Optional, and off on Murph today.** Both lines of Marshal now have an auth mode, see "Marshal's auth" below | Exits non-zero after 10 s, with "couldn't reach the daemon" or "sent no roster" (`roster_read.rs:30`, `:100-110`). `recorded` is the daemon's record and `declared` is self-reported, so neither is proof (M `README.md:381`) |
 | **Marshal resources** (`marshal://roster`, `rooms`, `messages`; M `README.md:330-337`) | MCP resources | They need an MCP session, which would register the cockpit as a peer | None | **Not used.** Messages are agents' private traffic, and the roster is already covered by `marshal-shim roster` |
 
 **Common to every service read** (R `src/client.rs`). TLS is pinned to a self-signed certificate's
@@ -30,14 +30,28 @@ uses the same credential. A 404 `no such route` is reported as "the service is o
 `src/views.rs:16`).
 
 **Where things run.** The service is on Murph at `192.168.1.241:6300` (R `docs/deploy-murph.md:3`,
-`docs/service.md:117`). The Marshal daemon is `ws://localhost:6155` unless `MARSHAL_BIND` widens it (M
-`README.md:37`, `crates/shim/src/main.rs:45`). The cockpit runs on Murph (Plasma) and on the M2 (Y
-`README.md`). From the Mac, the service is reachable over the LAN. The viewer and the default Marshal daemon
-are not.
+`docs/service.md:117`). The cockpit runs on Murph (Plasma) and on the M2 (Y `README.md`). From the Mac, the
+service is reachable over the LAN, and the viewer is not.
+
+**Marshal's auth** (checked 2026-12-15, after Josh asked; the first draft said "no auth", from an old
+checkout on a PR branch). Both current lines of Marshal have an auth mode, and both are off by default:
+- **Upstream** (`upstream/main`, which is what's installed: `marshal-daemon 0.60.2`): OIDC through
+  shared Pulse sessions, switched on by the `MARSHAL_AUTH_*` variables (`crates/daemon/src/auth.rs:30-40`).
+  With none of them set, the daemon runs open. Its own comment says so (`crates/daemon/src/main.rs:19-21`).
+- **Josh's fork** (`castor/main`): `marshal-daemon --tls`, a pinned self-signed certificate and per-machine
+  pairing (`pair-code`, `marshal-shim pair`). The host's own tools use `local-token` (M `README.md:39-58` on
+  that branch).
+- **The daemon running on Murph** (pid 973): `marshal-daemon 0.60.2` with no `MARSHAL_AUTH_*` set, and
+  `MARSHAL_BIND=0.0.0.0:6155` and `MARSHAL_HOOK_BIND=0.0.0.0:6156` from its user unit. `ss` shows both
+  listening on every interface. **So today the roster, messages and hooks can be reached from the LAN
+  without credentials.** That's a finding for the lamplighter, and it isn't changed here.
+
+For the feed: on Murph, `marshal-shim roster` reads over loopback either way. Under `--tls` it would use
+the local token (decision 3).
 
 **Gaps against the mockup.** The mockup's Lamplighter disc ("4 / 4 daemons lit", `/tmp` and disk) has no
 read-only source in Rally or Marshal. `brief --watchman`'s `builds` covers what is live, through `gh`, and
-`stalls`' digest check covers the digest. Daemon liveness belongs to the lamplighter's lane. "Next team
+`stalls`' digest check covers the digest. Daemon liveness and system health are the lamplighter's job, and its report is passed through (decision 4). "Next team
 check 14:53" has no source either: wake and stall cadences are cron settings, not ledger facts.
 
 ## Proposal: `yggrally`
@@ -51,7 +65,7 @@ an autoload (`Rally.state`, `Rally.history`) and never a socket.**
 **It reads, never writes.** It calls only GETs, or read-only CLI commands (`brief`, `waiting`, `inbox`,
 `rallies`, and `stalls` without `--prompts-only`). It never calls `/api/tick`, `rally inbox done`, `wake`
 or any `marshal-shim` send. It reads the service through the CLI's own client, so it doesn't reimplement TLS
-pinning. It uses its own read-only pairing (see Q1), passed with `--config`.
+pinning. It reads with the viewer's read-only pairing, `viewer.json` (decision 1), passed with `--config`.
 
 **Cadence.**
 - **Change probe, every 10 s:** `/v1/export?after=<head>`, one cheap read. New records go out as a
@@ -60,7 +74,7 @@ pinning. It uses its own read-only pairing (see Q1), passed with `--config`.
   head moved, or on the 30 s heartbeat that matches the viewer (R `src/web.rs:73`).
 - **Roster, every 30 s:** `marshal-shim roster`. Its 10 s connect limit means a down daemon costs one
   10 s wait per cycle, never more.
-- **Stalls, every 60 s:** only if Josh sets a quiet window (Q2).
+- **Stalls, every 60 s:** `rally stalls --quiet-after <adaptive window>` (decision 2).
 - **Roadmaps, every 5 min**, as the viewer does, or taken from `brief.roadmaps`.
 
 Budget at rest: about 6 to 10 service reads a minute and two short process spawns. That's well under 1% of
@@ -133,19 +147,38 @@ synthetic source. That matches `workspace.gd:199` and `:327`.
   The reason (exit code and the last line of stderr) goes to the help card, never the hull.
 - An old service, where a 404 means "older than RAL-n", is a `reason`, not a crash.
 
-## Open questions for Josh
+## Josh's decisions (2026-12-15)
 
-1. **Credential.** Should the bridge get its own read-only pairing (`rally add-machine yggdrasil
-   --read-only`, an operator step), or share the viewer's `viewer.json`? Its own credential can be revoked
-   alone and is named in the logs. Sharing means one less thing to hand out.
-2. **Stall window.** `stalls` and `wake` have no agreed `--quiet-after` (R `src/main.rs:707-710`). The
-   mockup's caution banner ("idle 24 min") needs one. What length?
-3. **The Mac.** On the M2, the Marshal daemon is only reachable if it's bound to the LAN, and it has no
-   auth. Should the Mac show rally state only, or does Marshal get a LAN bind?
-4. **Lamplighter disc.** "Daemons lit" and `/tmp` or disk have no Rally or Marshal source. Should the
-   lamplighter publish a read-only status file or command, or does the disc stay out of scope?
-5. **Records ticker.** Should it show every record kind, or a filtered set (claim, submit, verify,
-   send-back, merge)? Does `untrusted_text` content (notes) ever appear, or only kinds and story IDs?
+1. **Credential: share the viewer's.** `yggrally` reads with `viewer.json`, the read-only pairing beside
+   `client.json` (R `docs/web.md:21`). It shares the viewer's 5/s budget, which is ample at about 10 reads a
+   minute, and its reads show under the viewer's credential.
+2. **Stall window: adaptive, 15 to 60 minutes.** `yggrally` works out the window and passes it as
+   `rally stalls --quiet-after <window>`:
+   - *Response time* is the gap between consecutive records by the same team on a story it holds (claim to
+     submit, submit to the next record, and so on), within the open rally.
+   - *Window* is the mean of the last 20 such gaps across the rally's teams, clamped to [15m, 60m]. Until
+     5 gaps exist it's 30m. It's recomputed on each full read and sent as `stalls.window_ms`, with
+     `stalls.window_from` = `"mean of n gaps"` or `"default"`, so the banner can say what it used.
+   - This decides only what the cockpit flags. Whether the watchman's own `stalls` and `wake` crons
+     adopt the same window is the watchman's call.
+3. **The Mac and Marshal.** See "Marshal's auth" above: auth exists but is off, and the running daemon is
+   open on the LAN. Recommendation: the Mac shows rally state only until the daemon runs with one of the
+   auth modes. Then the Mac reads the roster through a pairing (`--tls`) or a session (OIDC). Murph reads
+   over loopback in every case. **Still open for Josh:** which auth mode, and whether Marshal stays
+   LAN-bound at all.
+4. **The Lamplighter disc belongs to the lamplighter.** Its job is system health: daemons available,
+   `/tmp` and disk not clogged, because a rally stalls without them. `yggrally` doesn't probe daemons
+   itself. It passes the lamplighter's own report through as a `lamplighter` section once one exists.
+   Proposed shape, to agree with that lane: `{"read_at", "daemons":[{"name", "up", "since"}], "tmp":{"used",
+   "total"}, "disk":{"used_frac"}, "on_watch"}`, written by the lamplighter to a status file or printed by
+   a read-only command. A lamplighter report older than three of its own intervals counts as a stall in
+   itself: the disc gets the rabbit treatment, because a lamplighter gone quiet is how a rally stalls
+   unseen.
+5. **Records ticker (a default; easy to change).** It shows `open_rally`, `close_rally`, `claim`,
+   `submit`, `verify`, `send_back`, `merge`, `operator_item` and `close_item`: the kind, story ID, team and
+   short commit. **No notes**, since they're agent-written `untrusted_text`. It leaves out `annotate`,
+   `team_state`, `ready`, `assign`, `block` and `unblock` (stalls and the inbox already cover blockers) and
+   Rally's own evidence checks. The filter is one list in the helper.
 
 ## Proposed stories (scope only, IDs reserved later)
 
@@ -161,7 +194,11 @@ synthetic source. That matches `workspace.gd:199` and `:327`.
   line after a reconnect.
 - **Failure rendering:** rabbits and the ghost register for the rally instruments, and dated last-known
   values.
-- **Read-only credential setup:** document and script the operator's `add-machine --read-only` step and
-  where the pairing lives on each OS.
+- **Adaptive stall window:** response-time gaps, the clamped mean, and `window_ms` and `window_from` on
+  the state line.
+- **Lamplighter report contract (with the lamplighter's lane):** the status file or command and its
+  shape. `yggrally` only passes it through.
+- **Marshal on the Mac:** read the roster through a pairing or session once the daemon's auth is on.
+  Blocked on Josh's choice of auth mode.
 - **(Upstream, optional)** `marshal-shim roster --watch`: one held subscription that prints on change.
   It would replace the 30 s spawn with push. It belongs to Marshal's roadmap, not YGG's.
