@@ -38,6 +38,7 @@ const DriveScript := preload("res://scenes/void/drive.gd")
 
 @onready var drive: DriveScript = $Drive
 @onready var voyage: Node = $Voyage
+@onready var bridge: Node = $Bridge
 
 var _mat: ShaderMaterial
 var travel := 0.0     # depth crossed, wraps each 1.0

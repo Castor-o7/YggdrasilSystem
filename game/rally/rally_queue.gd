@@ -13,7 +13,8 @@ extends RefCounted
 ##   a warp at most once per WARP_COOLDOWN, the landings between folded
 ##     into the next one (the hull's ledger still shows each);
 ##   at least GAP from the start of a gate, a squall or a warp to the
-##     next squall or warp, so the void is mostly open space;
+##     next warp, so the void is mostly open space (the squall has its own
+##     limits: the operator's need is not kept waiting behind a warp);
 ##   a squall once per need, and at most once per SQUALL_EVERY;
 ##   the gate and the arrival once per rally: a second open or close is
 ##     ignored, and a landing outside a rally moves nothing;
@@ -152,7 +153,7 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 	if _release:
 		if holding:
 			return {"release": true, "why": "the operator's need cleared"}
-	if _onset and not moored and now - _last_squall >= SQUALL_EVERY and now - _last_move >= GAP:
+	if _onset and not moored and now - _last_squall >= SQUALL_EVERY:
 		return {"gear": SQUALL, "why": "the operator is needed"}
 	if _landed > 0 and not moored and not holding and not need \
 			and now - _last_warp >= WARP_COOLDOWN and now - _last_move >= GAP:
@@ -176,6 +177,10 @@ func taken(m: Dictionary, now: float) -> void:
 			pass    # the gate is still owed, once we're clear of the port
 		GATE:
 			_open = false
+			_last_move = now
+		CRUISE:
+			# The bridge's own cruise leg (started mid-rally): under way
+			# for a moment before anything else moves.
 			_last_move = now
 		SQUALL:
 			_onset = false

@@ -87,7 +87,10 @@ func start() -> void:
 	_under_way = 0.0
 	_port_at = _rng.randf_range(PORT_AFTER[0], PORT_AFTER[1]) * 60.0
 	_last_passage = 0
-	print("voyage: under way; port call in %d min" % int(_port_at / 60.0))
+	if rally:
+		print("voyage: under way; the rally calls the port")
+	else:
+		print("voyage: under way; port call in %d min" % int(_port_at / 60.0))
 	if _drive.is_sequence():
 		_waiting = "passage"
 		print("voyage: waiting for the %s to settle" % _drive.gear_name())

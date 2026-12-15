@@ -617,6 +617,8 @@ func _rally_args(args: PackedStringArray) -> void:
 ## the chrono says RALLY · NO LINK and the mode shows no teams, never a
 ## synthetic rally in their place.
 func _start_rally() -> void:
+	# The journey (scenes/void/bridge.gd): in rally mode the rally flies the ship.
+	void_layer.bridge.set_on(rally)
 	if not rally:
 		Rally.stop()
 	elif not _rally_scenario.is_empty():

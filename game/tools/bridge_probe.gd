@@ -1,0 +1,100 @@
+extends Node
+## The journey end to end, headless (YGG-15): the synthetic "voyage" rally
+## played through Rally into the void's Bridge, Voyage and Drive, a second
+## at a time. The rally opens at 5 s, the operator is needed from 30 s to
+## 40 s, and it closes at 80 s, with landings along the way. Then the same
+## start mid-rally. Prints the movements; exits 1 on any failed check.
+##   godot --headless --path game res://tools/bridge_probe.tscn
+
+var _fails := 0
+var _checks := 0
+
+
+func _check(ok: bool, what: String) -> void:
+	_checks += 1
+	if not ok:
+		_fails += 1
+	print("bridge_probe: %s  %s" % ["ok  " if ok else "FAIL", what])
+
+
+## Run `seconds` a second at a time: the source, Rally, the drive, Voyage
+## and the bridge, as frames would. Returns [t, gear name] at each shift.
+func _run(src, void_scene: Node, seconds: int, t0: int) -> Array:
+	var drive = void_scene.drive
+	var shifts: Array = []
+	var last: int = drive.gear
+	for i in seconds:
+		if src != null:
+			src._process(1.0)
+		Rally._process(1.0)
+		drive._process(1.0)
+		void_scene.voyage._process(1.0)
+		void_scene.bridge._process(1.0)
+		if drive.gear != last:
+			shifts.append([t0 + i + 1, drive.gear_name()])
+			last = drive.gear
+	return shifts
+
+
+func _first(shifts: Array, name: String) -> int:
+	for s in shifts:
+		if s[1] == name:
+			return s[0]
+	return -1
+
+
+func _fresh() -> Node:
+	var v: Node = load("res://scenes/void/void.tscn").instantiate()
+	add_child(v)
+	v.set_process(false)
+	return v
+
+
+func _ready() -> void:
+	Rally.set_process(false)
+	_from_the_start()
+	_mid_rally()
+	print("bridge_probe: %d checks, %d failed" % [_checks, _fails])
+	get_tree().quit(1 if _fails > 0 else 0)
+
+
+func _from_the_start() -> void:
+	var v := _fresh()
+	v.bridge.set_on(true)
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage")
+	src.set_process(false)
+	_check(v.voyage.on and v.voyage.rally, "rally mode turns Voyage on, in rally mode")
+	var shifts := _run(src, v, 200, 0)
+	print("bridge_probe: shifts %s" % [shifts])
+	var gate := _first(shifts, "gate")
+	var squall := _first(shifts, "squall")
+	var arrival := _first(shifts, "arrival")
+	_check(gate >= 5 and gate <= 7, "the rally opens at 5 s: the gate at %d s" % gate)
+	_check(squall > gate and squall <= 5 + 27, "the need at 30 s: the squall once the gate settles, at %d s" % squall)
+	_check(_first(shifts, "warp") < 0, "the landings at 21 s and 70 s fold into a warp the gap holds back, then the close drops")
+	_check(arrival >= 80 and arrival <= 82, "the rally closes at 80 s: arrival at %d s" % arrival)
+	_check(v.drive.berthed and v.voyage.moored(), "moored after the close")
+	var more := _run(src, v, 600, 200)
+	_check(more.is_empty() and v.drive.berthed, "and still moored ten minutes on")
+	# Rally mode off: Voyage carries on, and its berth is an ordinary one.
+	v.bridge.set_on(false)
+	_check(not v.voyage.rally and not Rally.event.is_connected(v.bridge._on_event), "rally mode off: Voyage plain, the bridge unhooked")
+	Rally.stop()
+	v.queue_free()
+
+
+func _mid_rally() -> void:
+	# The feed's first word is the rally under way, as the helper's would be
+	# for a cockpit started mid-rally; then rally mode comes on.
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage")
+	src.set_process(false)
+	src.seek(20.0)
+	v.bridge.set_on(true)
+	var shifts := _run(src, v, 6, 20)
+	print("bridge_probe: mid-rally shifts %s" % [shifts])
+	_check(_first(shifts, "gate") < 0, "started mid-rally: no gate")
+	_check(v.drive.gear == v.drive.CRUISE and v.voyage._waiting == "", "started mid-rally: under way in a cruise leg")
+	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()

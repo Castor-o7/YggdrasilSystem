@@ -305,11 +305,22 @@ The rally's events wait their turn in a `RallyQueue`
 gives at most one movement at a time, in priority order: the close, the
 open, letting go of a hold, the onset of a need, a landing. Limits: a
 warp at most once per 10 min, the landings between folded into the next
-one; 2 min from the start of a gate, squall or warp to the next squall or
-warp; a squall once per need and at most once per 15 min; one gate and
+one; 2 min from the start of a gate, squall or warp to the next warp (the
+squall, the operator's need, waits on nothing but its own limit); a squall once per need and at most once per 15 min; one gate and
 one arrival per rally; nothing for a landing outside a rally, while the
 operator is needed or while moored. A reconnect's backlog becomes at most
 one movement. `tools/rally_queue_probe.tscn` checks it.
+
+The bridge (`scenes/void/bridge.gd`, a child of Void beside Voyage,
+YGG-15) is what rally mode switches on (main.gd `_start_rally`): it puts
+Voyage in rally mode and on, feeds Rally's events and backlog into the
+queue, and asks Voyage for the movement owed whenever Voyage is free. The
+rally opening is the gate (cast off first from a berth); a cockpit started
+mid-rally takes the first state line as the standing and opens a cruise
+leg instead; a landing is a warp; the operator needed is the squall, then
+ether held; the need cleared lets the hold go; the close is the arrival,
+moored. It never touches the drive itself. `tools/bridge_probe.tscn` plays
+the synthetic `voyage` rally through it, from the start and mid-rally.
 
 Nothing is drawn for it. Every choice is printed with its reason
 (`voyage: leg, ether for 9 min, squall at 4:12`), so the log shows it
