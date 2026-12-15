@@ -126,6 +126,9 @@ func use_synthetic(scenario := "calm") -> SyntheticRallySource:
 
 func use_source(src: RallySource) -> void:
 	stop()
+	# A new source hasn't been read yet, whatever the last one said: the
+	# chrono says LINKING, not NO LINK, until its first line (YGG-17).
+	_up["service"] = {"up": false, "reason": "not read yet"}
 	_source = src
 	add_child(src)
 	src.line.connect(ingest)
