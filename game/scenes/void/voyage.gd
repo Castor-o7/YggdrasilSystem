@@ -363,6 +363,20 @@ func request(gear: int, why: String) -> bool:
 	return true
 
 
+## The rally's need, picked up again without its squall (the helm handed
+## back while the operator is still needed): a hold in ether, now.
+func hold(why: String) -> bool:
+	if not on or busy() or moored():
+		return false
+	_released = false
+	_then = 0
+	_leg_gear = _drive.ETHER
+	_waiting = "hold"
+	print("voyage: holding ether (%s)" % why)
+	_drive.shift(_drive.ETHER)
+	return true
+
+
 ## The rally lets go of the hold: the next leg, now, or when the squall
 ## has cleared if it is still blowing. Nothing to release, nothing done.
 func release(why: String) -> void:

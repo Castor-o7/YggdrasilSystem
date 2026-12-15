@@ -322,6 +322,14 @@ ether held; the need cleared lets the hold go; the close is the arrival,
 moored. It never touches the drive itself. `tools/bridge_probe.tscn` plays
 the synthetic `voyage` rally through it, from the start and mid-rally.
 
+The pilot's helm (YGG-20): a gear key turns Voyage off, and with it the
+bridge's say; the bridge still listens, so the queue knows what the rally
+is. When backtick hands the helm back, `RallyQueue.catch_up` keeps only
+the one movement that matters most: the close, else the open, else a need
+still standing (picked up again as a hold in ether, without a second
+squall if its squall already blew: `Voyage.hold`), else one warp for all
+the landings. The bridge probe checks all three.
+
 Nothing is drawn for it. Every choice is printed with its reason
 (`voyage: leg, ether for 9 min, squall at 4:12`), so the log shows it
 think. If Voyage is switched on mid-sequence it waits for the settle;

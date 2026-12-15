@@ -9,7 +9,7 @@ extends RefCounted
 ## passed in (seconds), so a probe can run a day in a moment.
 ##
 ## Priority: the close, the open, letting go of a hold, the onset of a
-## need, a landing. The limits:
+## need, a hold picked up again, a landing. The limits:
 ##   a warp at most once per WARP_COOLDOWN, the landings between folded
 ##     into the next one (the hull's ledger still shows each);
 ##   at least GAP from the start of a gate, a squall or a warp to the
@@ -23,6 +23,10 @@ extends RefCounted
 ##   a reconnect backlog becomes at most one movement (backlog()).
 ## The open, the close and a release are not held back by the gap: they
 ## say what the rally is, and are rare by nature.
+##
+## While the pilot has the helm the queue still listens, so it knows what
+## the rally is when the helm comes back; catch_up() then keeps only the
+## one movement that matters most (YGG-20).
 
 const WARP_COOLDOWN := 600.0
 const GAP := 120.0
@@ -30,6 +34,7 @@ const SQUALL_EVERY := 900.0
 
 ## Gears, as the drive numbers them (scenes/void/drive.gd).
 const CRUISE := 2
+const ETHER := 3
 const SQUALL := 9
 const GATE := 6
 const WARP := 7
@@ -43,6 +48,7 @@ var _open := false          # a gate owed (the rally opened)
 var _close := false         # an arrival owed (the rally closed)
 var _onset := false         # a squall owed (a need began)
 var _release := false       # a hold to let go of (the need cleared)
+var _hold := false          # a hold to pick up again, without its squall
 var _landed := 0            # landings since the last warp
 var _latest := {}           # the newest of them: {story, commit, team}
 var _last_move := -INF      # start of the last movement the gap covers
@@ -84,6 +90,7 @@ func offer(kind: String, data: Dictionary) -> void:
 				return
 			need = false
 			_onset = false
+			_hold = false
 			_release = true
 
 
@@ -155,6 +162,8 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 			return {"release": true, "why": "the operator's need cleared"}
 	if _onset and not moored and now - _last_squall >= SQUALL_EVERY:
 		return {"gear": SQUALL, "why": "the operator is needed"}
+	if _hold and not moored and not holding:
+		return {"gear": ETHER, "hold": true, "why": "the operator is still needed"}
 	if _landed > 0 and not moored and not holding and not need \
 			and now - _last_warp >= WARP_COOLDOWN and now - _last_move >= GAP:
 		var why := "landed %s @%s" % [_latest.get("story", "?"), _latest.get("commit", "?")]
@@ -168,6 +177,9 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 func taken(m: Dictionary, now: float) -> void:
 	if m.get("release", false):
 		_release = false
+		return
+	if m.get("hold", false):
+		_hold = false
 		return
 	match int(m.get("gear", 0)):
 		ARRIVE:
@@ -184,6 +196,7 @@ func taken(m: Dictionary, now: float) -> void:
 			_last_move = now
 		SQUALL:
 			_onset = false
+			_hold = false
 			_last_squall = now
 			_last_move = now
 		WARP:
@@ -195,9 +208,32 @@ func taken(m: Dictionary, now: float) -> void:
 		_release = false
 
 
+## The pilot hands the helm back: of all that is owed, keep only the one
+## movement that matters most, as next() would rank it, so the ship
+## catches up in one move rather than replaying the time away. Voyage lost
+## any hold when the helm was taken, so a need still standing is owed a
+## hold again (without its squall, if the squall already blew). `holding`
+## is Voyage's. Returns what is owed now, for the log.
+func catch_up(holding: bool) -> String:
+	if _close:
+		_open = false; _onset = false; _hold = false; _landed = 0
+		_release = false
+	elif _open:
+		_onset = false; _hold = false; _landed = 0
+		_release = false
+	else:
+		_release = _release and holding
+		if need and rally_open and not holding:
+			_hold = not _onset
+			_landed = 0
+		elif _release or _onset:
+			_landed = 0
+	return describe()
+
+
 ## Nothing owed at all.
 func idle() -> bool:
-	return not (_open or _close or _onset or _release or _landed > 0)
+	return not (_open or _close or _onset or _release or _hold or _landed > 0)
 
 
 ## For the log and the probe: what is owed, in a few words.
@@ -207,5 +243,6 @@ func describe() -> String:
 	if _open: owed.append("open")
 	if _release: owed.append("release")
 	if _onset: owed.append("squall")
+	if _hold: owed.append("hold")
 	if _landed > 0: owed.append("%d landed" % _landed)
 	return "nothing owed" if owed.is_empty() else ", ".join(owed)
