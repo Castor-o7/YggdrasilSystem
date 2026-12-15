@@ -158,6 +158,9 @@ YggdrasilSystem/
                              dock file, launches NERViewer, cleans up
     scenes/hull/band.gd      the register's caution band (Eva's ledger device);
                              critical reddens the hull's frames and blinks it
+    scenes/hull/ledger_rail.gd the rail as the ledger while a rally runs
+                             (YGG-8): a tick per record, verifies in cool,
+                             the newest landing gold, the rally's bracket
     scenes/hull/inscription.gd  Inscription: the verse strips rasterized near
                              display size and laid along the middle ring as
                              textured quads (replaced the text ring 2026-09-09)
@@ -173,6 +176,8 @@ YggdrasilSystem/
                              caution and critical in screenshots/register/
     tools/watchman_probe.tscn/.gd the watchman against the synthetic rally,
                              shots in screenshots/watchman/
+    tools/ledger_probe.tscn/.gd the ledger rail against the synthetic rally
+                             played fast, shots in screenshots/ledger/
     tools/voyage_sim.tscn/.gd eight hours of Voyage headless, grammar checked
 ```
 

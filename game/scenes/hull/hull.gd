@@ -38,6 +38,9 @@ var _rail: Node2D
 ## The register's band (YGG-4), over the instruments.
 const BAND := preload("res://scenes/hull/band.gd")
 var band: Node2D
+## The rail as the ledger while a rally runs (YGG-8); the ruler otherwise.
+const LEDGER := preload("res://scenes/hull/ledger_rail.gd")
+var ledger: Node2D
 
 
 func _ready() -> void:
@@ -51,6 +54,11 @@ func _ready() -> void:
 	_garage.draw.connect(_draw_garage)
 	add_child(_garage)
 	move_child(_garage, 1)
+	ledger = LEDGER.new()
+	ledger.name = "Ledger"
+	add_child(ledger)
+	move_child(ledger, 1)
+	ledger.redrawn.connect(_rail.queue_redraw)   # the ruler gives way, or comes back
 	band = BAND.new()
 	band.name = "Band"
 	add_child(band)
@@ -68,8 +76,11 @@ func _process(_dt: float) -> void:
 		_layout(s)
 		_rail.queue_redraw()
 		band.frame_size = s
+		ledger.y = s.y - s.y * RAIL
+		ledger.frame_size = s
 	# The rail breathes by modulate; it is drawn only when laid out.
 	_rail.modulate.a = 0.85 + 0.15 * Palette.breath()
+	ledger.modulate.a = _rail.modulate.a
 
 
 func dock(block: Control, side: String, index: int) -> void:
@@ -233,11 +244,15 @@ func _draw_rail() -> void:
 	_rail.draw_line(Vector2(0, y + 3.0), Vector2(s.x, y + 3.0), Palette.dim(frame, 0.16 * breathe), 1.0, true)
 	var x := fmod(s.x * 0.5, TICK)
 	var i := 0
-	while x <= s.x:
+	# While a rally runs the ledger's ticks are the rail's (ledger_rail.gd).
+	while x <= s.x and not ledger.active():
 		var long := i % 5 == 0
 		_rail.draw_line(Vector2(x, y + 3.0), Vector2(x, y + (11.0 if long else 7.0)), Palette.dim(frame, (0.4 if long else 0.25) * breathe), 1.0, true)
 		x += TICK
 		i += 1
-	# The rail's edge, where the columns begin.
+	# The rail's edge, where the columns begin: ruler marks too, so they
+	# give way to the ledger with the rest of the ruler.
+	if ledger.active():
+		return
 	for cx in [s.x * SIDE, s.x - s.x * SIDE]:
 		_rail.draw_line(Vector2(cx, y), Vector2(cx, y + 14.0), Palette.dim(light, 0.35 * breathe), 1.0, true)
