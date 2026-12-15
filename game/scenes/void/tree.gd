@@ -57,6 +57,13 @@ const UP := Vector3(0.0, 1.0, 0.0)
 ## `apps` (id to an App-shaped record), `alive_apps()`, `source_name` and
 ## `clock`. The workspace unless told otherwise; set_source() swaps it.
 var source: Node
+## Rally mode (docs/rally-bridge/02-tree.md): the source is Rally and its
+## records are teams. A bud is an open claim, the sap runs only while a job
+## does, a stall dims, and a parked team stays a ghost until the close.
+var _rally := false
+## Below the bough shader's bead threshold (0.08): a team's warmth from
+## recent records, with no job running, shows no sap.
+const RALLY_REST_HEAT := 0.07
 ## Per-app drawing state, keyed by app id.
 var _branches: Dictionary[String, Branch] = {}
 var _font: Font
@@ -175,7 +182,7 @@ func _sync(dt: float) -> void:
 		var alive_now: bool = app != null and app.alive
 		b.az = _approach_angle(b.az, b.az_target, TURN * dt)
 		b.el = move_toward(b.el, b.el_target, TURN * dt)
-		var want_heat := clampf(app.cpu, 0.0, 1.0) if alive_now else 0.0
+		var want_heat := _heat_of(app) if alive_now else 0.0
 		b.heat = lerpf(b.heat, want_heat, 1.0 - exp(-dt / HEAT_TAU))
 		# The bead advances by its speed each frame, so a change of pace
 		# never moves it; it only walks faster.
@@ -215,6 +222,8 @@ func _sync(dt: float) -> void:
 ## and would outrank the day's ghosts, which fade faster than the respawn
 ## comes back: the cap waits for the next sample instead.
 func _kept_ghosts() -> Dictionary:
+	if _rally:
+		return _rally_ghosts()
 	var dead: Array = []
 	for id in _branches:
 		var app = source.apps.get(id)
@@ -233,6 +242,25 @@ func _kept_ghosts() -> Dictionary:
 	return out
 
 
+## In rally mode a parked team stays a ghost however briefly it ran, and
+## can revive on its branch, until the rally closes; then every ghost
+## fades out whole (D11). While nothing reads the rally (source "none")
+## the state is old, so the ghosts hold.
+func _rally_ghosts() -> Dictionary:
+	var out := {}
+	var open := true
+	if source.source_name != "none":
+		var r = source.state.get("rally", {})
+		open = r is Dictionary and bool(r.get("open", true))
+	if not open:
+		return out
+	for id in _branches:
+		var app = source.apps.get(id)
+		if app != null and not app.alive:
+			out[id] = true
+	return out
+
+
 ## Forget every branch, boughs and all (the shots tool, between the live
 ## frame and the scripted day).
 func clear() -> void:
@@ -247,11 +275,37 @@ func clear() -> void:
 
 ## Draw another source's records. Every branch is forgotten first: ids
 ## from one source mean nothing in another, and none may grow on as a ghost.
-func set_source(s: Node) -> void:
-	if s == source:
+func set_source(s: Node, rally := false) -> void:
+	if s == source and rally == _rally:
 		return
 	source = s
+	_rally = rally
 	clear()
+
+
+## The gold bud: the frontmost app, or in rally mode a team's open claim.
+func _bud(app) -> bool:
+	if _rally:
+		return app.alive and not str(app.story).is_empty()
+	return app.active
+
+
+## Dimmed: a hidden app, or in rally mode a stalled or resting team.
+func _dim(app) -> bool:
+	if not app.alive:
+		return false
+	if _rally:
+		return not str(app.stall).is_empty() or app.resting
+	return app.hidden
+
+
+## The heat the halo and the sap follow: the app's CPU, or in rally mode
+## the team's, held under the bead's threshold unless a job runs.
+func _heat_of(app) -> float:
+	var h := clampf(app.cpu, 0.0, 1.0)
+	if _rally and not app.running:
+		h = minf(h, RALLY_REST_HEAT)
+	return h
 
 
 static func _slot_key(id: String) -> float:
@@ -338,8 +392,8 @@ func _lay_out() -> void:
 		entry[7] = heat
 		bough.set_instance_shader_parameter("heat", heat)
 		bough.set_instance_shader_parameter("life", b.life)
-		bough.set_instance_shader_parameter("active", 1.0 if app.active else 0.0)
-		bough.set_instance_shader_parameter("hidden", 1.0 if app.alive and app.hidden else 0.0)
+		bough.set_instance_shader_parameter("active", 1.0 if _bud(app) else 0.0)
+		bough.set_instance_shader_parameter("hidden", 1.0 if _dim(app) else 0.0)
 		bough.set_instance_shader_parameter("sap", b.sap)
 	_redraw_crown_if_changed()
 
@@ -387,7 +441,7 @@ func _redraw_crown_if_changed() -> void:
 		var app = entry[2]
 		var pts: PackedVector2Array = entry[4]
 		sig.append([app.id, app.name, (pts[-1] / TIP_STEP).round(), b.growth >= 1.0, b.twigs.duplicate(),
-			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), app.active, app.alive and app.hidden, snappedf(entry[5], 0.02)])
+			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02)])
 	if sig != _signature:
 		_signature = sig
 		_crown.queue_redraw()
@@ -449,9 +503,11 @@ func _draw_crown() -> void:
 		var heat: float = entry[7]
 		var col := frame.lerp(light, 0.4 * heat).lerp(gold, 0.5 * heat * heat)
 		var alpha := lerpf(lerpf(0.16, 0.3, lift), 0.5, heat) * b.life
-		if app.alive and app.hidden:
+		var bud := _bud(app)
+		var dim := _dim(app)
+		if dim:
 			alpha *= 0.55
-		if app.active:
+		if bud:
 			alpha = maxf(alpha, 0.42)
 		alpha = minf(1.0, alpha * lerpf(lerpf(0.5, 0.65, lift), 1.1, near))
 		var tip3: Vector3 = pts3[-1]
@@ -465,7 +521,7 @@ func _draw_crown() -> void:
 		var fan_axis := (side2 * cos(TWIG_ROLL) + side * sin(TWIG_ROLL)).normalized()
 		var count := b.twigs.size()
 		# Lifted, the front app's fan of windows keeps up with its bough.
-		var fan := 1.0 + 0.3 * lift if app.active else 1.0
+		var fan := 1.0 + 0.3 * lift if bud else 1.0
 		for j in count:
 			var g: float = b.twigs[j]
 			if g <= 0.0:
@@ -481,8 +537,13 @@ func _draw_crown() -> void:
 				if lift > 0.0:
 					_glow(end, 8.0 * ke, Palette.dim(light, 0.5 * lift * b.life))
 				c.draw_circle(end, 1.0 * ke * (1.0 + 0.2 * lift), Palette.dim(light, (0.55 + 0.3 * lift) * b.life))
-		# The tip: a bud, gold and haloed when the app is frontmost.
-		if app.active:
+		# The tip: a bud, gold and haloed when the app is frontmost (in
+		# rally mode, when the team holds a claim). A stalled claim's halo
+		# is drawn with the cores instead: it keeps its bud, but not its
+		# breath (D3), and the stillness is the tell.
+		if bud and dim:
+			pass
+		elif bud:
 			c.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10))
 			if lift > 0.0:
 				_glow(tip, (36.0 + 8.0 * lift) * k, Palette.dim(gold, (0.5 + 0.05 * lift) * lift))
@@ -498,9 +559,9 @@ func _draw_crown() -> void:
 		var w := _font.get_string_size(label, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 		var off := Vector2.from_angle(dir) * (TWIG_LEN * k + 14.0)
 		var at := tip + off + Vector2(-w * 0.5 if absf(cos(dir)) < 0.35 else (0.0 if cos(dir) > 0.0 else -w), 3.0)
-		var label_alpha := (0.7 if app.active else 0.3) * b.life * lerpf(0.6, 1.0, near)
+		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A hidden app's name is lifted less: it stays a step below.
-		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if app.alive and app.hidden else up))
+		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
 		c.draw_string(_font, at, label, HORIZONTAL_ALIGNMENT_LEFT, -1, px, Palette.dim(light, label_alpha))
 
 
@@ -526,6 +587,20 @@ static func _bloom_texture() -> Texture2D:
 	return t
 
 
+## A stalled claim's bud halo, as the crown draws a bud's, but still: on
+## the cores, at the crown's mean breath.
+func _stilled_halo(tip: Vector2, k: float) -> void:
+	var gold := Palette.color("core")
+	var lift := Palette.lift
+	var still := 0.925
+	_cores.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10 * still))
+	if lift > 0.0:
+		var r := (36.0 + 8.0 * lift) * k
+		_cores.draw_texture_rect(_bloom, Rect2(tip - Vector2(r, r), Vector2(r, r) * 2.0), false,
+			Palette.dim(gold, (0.5 + 0.05 * lift) * lift * still))
+	_cores.draw_circle(tip, 4.5 * k, Palette.dim(Palette.emit(gold, 0.5), 0.22 * still))
+
+
 ## The lights that do not breathe: the OS node's core and the frontmost bud's.
 func _draw_cores() -> void:
 	var light := Palette.color("light")
@@ -534,7 +609,9 @@ func _draw_cores() -> void:
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
-		if b.growth < 1.0 or not app.active:
+		if b.growth < 1.0 or not _bud(app):
 			continue
 		var pts: PackedVector2Array = entry[4]
+		if _dim(app):
+			_stilled_halo(pts[-1], entry[6])
 		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95))

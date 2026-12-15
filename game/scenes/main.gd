@@ -159,7 +159,7 @@ func _ready() -> void:
 	_load_prefs()
 	_rally_args(OS.get_cmdline_user_args())
 	_start_rally()
-	tree.set_source(Rally if rally else Workspace)
+	tree.set_source(Rally if rally else Workspace, rally)
 	if persist:
 		_hand.post(Desk.terminal_prepare)
 		Workspace.changed.connect(_on_workspace_changed)
@@ -616,7 +616,7 @@ func _swap_tree(dt: float) -> void:
 	_tree_alpha = move_toward(_tree_alpha, want, dt / STOW)
 	if _swap_due and _tree_alpha <= 0.0:
 		_swap_due = false
-		tree.set_source(Rally if rally else Workspace)
+		tree.set_source(Rally if rally else Workspace, rally)
 
 
 ## The chrono alone: it fades like the HUD, keeps its slot, and gives its
