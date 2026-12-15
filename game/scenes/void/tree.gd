@@ -103,6 +103,8 @@ class Branch:
 	var heat := 0.0                # CPU, eased
 	var sap := 0.0                 # the bead's place along the branch, 0..1, integrated
 	var twigs: Array[float] = []   # growth per twig
+	var twig_names: Array[String] = []  # rally mode: the session on each twig, "" for one unnamed
+	var origin := ""               # the id it first grew for; its slot follows this
 
 
 func _ready() -> void:
@@ -139,11 +141,15 @@ func _process(dt: float) -> void:
 ## Fold the workspace into drawing state: assign slots, grow, wither.
 func _sync(dt: float) -> void:
 	var alive: Array = source.alive_apps()
+	if _rally:
+		_succeed(alive)
 	# Slots: spread evenly left to right as the old flat fan was, every
 	# other one leaning behind the trunk and the rest toward the viewer, as
 	# far as the leftover length allows. Order comes from a hash of the app
-	# id, so Terminal grows on the same side of the tree every day.
-	alive.sort_custom(func(a, b): return _slot_key(a.id) < _slot_key(b.id))
+	# id, so Terminal grows on the same side of the tree every day; in rally
+	# mode, of the id its branch first grew for, so a restarted session keeps
+	# its predecessor's place.
+	alive.sort_custom(func(a, b): return _slot_key(_origin(a.id)) < _slot_key(_origin(b.id)))
 	var n := alive.size()
 	for i in n:
 		var app = alive[i]
@@ -159,6 +165,7 @@ func _sync(dt: float) -> void:
 			b.az = az
 			b.el = el
 			b.sap = _slot_key(app.id)   # out of step with its neighbours
+			b.origin = app.id
 			_branches[app.id] = b
 		b.az_target = az
 		b.el_target = el
@@ -191,6 +198,9 @@ func _sync(dt: float) -> void:
 		if alive_now:
 			b.life = minf(1.0, b.life + dt / (WITHER * 0.5))
 			b.growth = minf(1.0, b.growth + dt / GROW)
+			if _rally and not app.session_names.is_empty():
+				_grow_named_twigs(b, app, dt)
+				continue
 			var want: int = mini(app.windows, MAX_TWIGS)
 			while b.twigs.size() < want:
 				b.twigs.append(0.0)
@@ -214,6 +224,91 @@ func _sync(dt: float) -> void:
 		if bough != null:
 			_boughs.erase(id)
 			bough.queue_free()
+
+
+## Rally mode: a session restarted with `rally-session --succeeds` comes
+## back as a new team naming the one it succeeds. It takes over that
+## team's branch, bough and slot; its own twig takes the predecessor's
+## place in the fan and grows back from nothing there.
+func _succeed(alive: Array) -> void:
+	for app in alive:
+		var old := str(app.succeeds)
+		if old.is_empty() or old == app.id or _branches.has(app.id) or not _branches.has(old):
+			continue
+		var b: Branch = _branches[old]
+		_branches.erase(old)
+		_branches[app.id] = b
+		var bough: Line2D = _boughs.get(old)
+		if bough != null:
+			_boughs.erase(old)
+			_boughs[app.id] = bough
+			bough.name = str(app.id).validate_node_name()
+		var k := b.twig_names.find(old)
+		if k >= 0:
+			b.twig_names[k] = str(app.id)
+			b.twigs[k] = 0.0
+
+
+## The id a branch first grew for, or the app's own.
+func _origin(id: String) -> String:
+	var b: Branch = _branches.get(id)
+	return b.origin if b != null and not b.origin.is_empty() else id
+
+
+## Rally mode with the roster read: one twig per session, keyed by name,
+## so each keeps its place in the fan while it lives. A new session takes
+## a withered place if there is one, else the next; sessions counted but
+## not named fill unnamed twigs after them. A gone session's twig withers
+## where it is; only withered twigs at the end are dropped.
+func _grow_named_twigs(b: Branch, app, dt: float) -> void:
+	var names: Array = []
+	for n in app.session_names:
+		if not str(n).is_empty() and not names.has(str(n)) and names.size() < MAX_TWIGS:
+			names.append(str(n))
+	var unnamed: int = clampi(app.windows - names.size(), 0, MAX_TWIGS - names.size())
+	while b.twig_names.size() < b.twigs.size():
+		b.twig_names.append("")
+	var live := {}
+	for n in names:
+		var k := b.twig_names.find(n)
+		if k < 0:
+			k = _free_twig(b, names, live)
+			b.twig_names[k] = n
+		live[k] = true
+	for k in b.twig_names.size():
+		if unnamed <= 0:
+			break
+		if b.twig_names[k].is_empty() and not live.has(k):
+			live[k] = true
+			unnamed -= 1
+	while unnamed > 0:
+		b.twigs.append(0.0)
+		b.twig_names.append("")
+		live[b.twigs.size() - 1] = true
+		unnamed -= 1
+	for k in b.twigs.size():
+		var g: float = b.twigs[k]
+		b.twigs[k] = minf(1.0, g + dt / GROW) if live.has(k) else maxf(0.0, g - dt / GROW)
+		if not live.has(k) and b.twigs[k] <= 0.0:
+			b.twig_names[k] = ""
+	while not b.twigs.is_empty() and b.twigs[-1] <= 0.0 and not live.has(b.twigs.size() - 1):
+		b.twigs.pop_back()
+		b.twig_names.pop_back()
+
+
+## A place for a new session's twig: an unnamed one (grown while the
+## roster went unread), else a withered one no living session holds, else a
+## new one at the end.
+func _free_twig(b: Branch, names: Array, live: Dictionary) -> int:
+	for k in b.twigs.size():
+		if b.twig_names[k].is_empty() and not live.has(k):
+			return k
+	for k in b.twigs.size():
+		if b.twigs[k] <= 0.0 and not live.has(k) and not names.has(b.twig_names[k]):
+			return k
+	b.twigs.append(0.0)
+	b.twig_names.append("")
+	return b.twigs.size() - 1
 
 
 ## The ghosts that stay: of the quit apps that were open a while, the

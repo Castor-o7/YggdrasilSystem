@@ -65,6 +65,46 @@ func _ready() -> void:
 	_settle(tree, 120)
 	_check("after the close every ghost has faded", tree._branches.is_empty())
 
+	# restart (YGG-18): at 20 s steely-ridge's session restarts as keen-ridge,
+	# which succeeds it and keeps DSM-52.
+	src = _play(tree, "restart", 18.0)
+	tree._lay_out()   # the boughs are made with the geometry
+	var before: Dictionary = tree._branches.duplicate()
+	var steely = before.get("steely-ridge")
+	var az: float = steely.az_target if steely else 0.0
+	var bough: Line2D = tree._boughs.get("steely-ridge")
+	_check("before the restart steely-ridge has its branch and named twig", steely != null and Array(steely.twig_names) == ["steely-ridge"])
+	src.seek(20.0)
+	tree._sync(0.1)
+	_check("the successor takes the same branch", tree._branches.get("keen-ridge") == steely and not tree._branches.has("steely-ridge"))
+	_check("and the same bough", bough != null and tree._boughs.get("keen-ridge") == bough)
+	_check("and keeps its slot", absf(angle_difference(steely.az_target, az)) < 0.001)
+	_check("its twig takes the predecessor's place and starts over", Array(steely.twig_names) == ["keen-ridge"] and steely.twigs[0] < 0.1)
+	_settle(tree, 40)
+	_check("and grows back there", steely.twigs.size() == 1 and steely.twigs[0] == 1.0)
+	_check("no ghost is left of the predecessor", not tree._branches.has("steely-ridge") and tree._branches.size() == before.size())
+	_check("the other teams keep their branches", _all(["deft-pelican", "vibrant-gull", "balmy-earwig"], func(id): return tree._branches.get(id) == before.get(id)))
+
+	# Named twigs keep their places: a session gone mid-fan withers in place.
+	var nb = tree._branches["balmy-earwig"]
+	var team = Rally.apps["balmy-earwig"]
+	nb.twigs.assign([1.0, 1.0, 1.0])
+	nb.twig_names.assign(["a", "b", "c"])
+	team.session_names = PackedStringArray(["a", "c"])
+	team.windows = 2
+	tree._grow_named_twigs(nb, team, 10.0)
+	_check("a session gone from the middle withers in place", Array(nb.twig_names) == ["a", "", "c"] and Array(nb.twigs) == [1.0, 0.0, 1.0])
+	team.session_names = PackedStringArray(["a", "c", "d"])
+	team.windows = 3
+	tree._grow_named_twigs(nb, team, 0.1)
+	_check("a new session takes the withered place", Array(nb.twig_names) == ["a", "d", "c"])
+	nb.twigs.assign([1.0, 1.0])
+	nb.twig_names.assign(["", ""])
+	team.session_names = PackedStringArray(["x"])
+	team.windows = 2
+	tree._grow_named_twigs(nb, team, 0.1)
+	_check("named sessions adopt twigs grown unnamed, none doubled", nb.twigs.size() == 2 and nb.twig_names[0] == "x")
+
 	# Out of rally mode nothing changes: the bud is the frontmost app.
 	Rally.stop()
 	tree.set_source(Workspace, false)
