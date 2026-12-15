@@ -10,6 +10,16 @@ extends Node
 var _fails := 0
 
 
+## A source that never speaks: a helper still starting, or one that hangs.
+class Silent extends RallySource:
+	func start() -> void:
+		pass
+	func stop() -> void:
+		pass
+	func source_name() -> String:
+		return "silent"
+
+
 func _ready() -> void:
 	OS.low_processor_usage_mode = false
 	var main: Node = load("res://scenes/main.tscn").instantiate()
@@ -26,6 +36,19 @@ func _ready() -> void:
 		if c is SigilBlock and c.title == "watchman":
 			w = c
 	var dial: Node = w.get_node("Dial")
+
+	# A fresh source that hasn't spoken: calm (LINKING), then failing past
+	# two intervals of silence.
+	Rally.use_source(Silent.new())
+	Rally.interval = 2.0   # the grace is two of them; the default 30 s would make this a minute
+	await _frames(2)
+	_check(not Rally.up("service") and not Rally.failing("service") and not w.failing, "fresh start: not read yet, not failing")
+	# Wall-clock waits: down_for is wall time, and headless frames are slow.
+	await _until(func() -> bool: return Rally.down_for("service") >= Rally.interval)
+	_check(Rally.down_for("service") < 2.0 * Rally.interval and not Rally.failing("service") and not w.failing and Register.level() == Register.CALM, "fresh start, one interval unread: still calm (%.1f s)" % Rally.down_for("service"))
+	await _until(func() -> bool: return Rally.down_for("service") >= 3.0 * Rally.interval)
+	await _frames(2)
+	_check(Rally.failing("service") and w.failing, "fresh start, three intervals unread: failing")
 
 	# The service goes down at 15 s (since_ms says so) with a 2 s interval.
 	var src := Rally.use_synthetic("service_down")
@@ -86,6 +109,11 @@ func _check(ok: bool, what: String) -> void:
 
 func _frames(n: int) -> void:
 	for i in n:
+		await get_tree().process_frame
+
+
+func _until(ok: Callable) -> void:
+	while not ok.call():
 		await get_tree().process_frame
 
 

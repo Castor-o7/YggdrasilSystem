@@ -128,7 +128,9 @@ func use_source(src: RallySource) -> void:
 	stop()
 	# A new source hasn't been read yet, whatever the last one said: the
 	# chrono says LINKING, not NO LINK, until its first line (YGG-17).
-	_up["service"] = {"up": false, "reason": "not read yet"}
+	# Dated from now, so "never read" waits out the same two intervals as
+	# an outage before it fails: LINKING stays calm (YGG-19).
+	_up["service"] = {"up": false, "reason": "not read yet", "since": clock, "since_unix": Time.get_unix_time_from_system()}
 	_source = src
 	add_child(src)
 	src.line.connect(ingest)
@@ -211,7 +213,7 @@ func down_for(section: String) -> float:
 func failing(section: String) -> bool:
 	if _source == null or up(section):
 		return false
-	return down_for(section) > 2.0 * interval or not _got.has(section)
+	return down_for(section) > 2.0 * interval
 
 
 ## What the hull may say about a section that is down: the reason the feed
