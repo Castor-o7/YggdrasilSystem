@@ -54,6 +54,7 @@ func _ready() -> void:
 	Rally.set_process(false)
 	_from_the_start()
 	_mid_rally()
+	_old_questions()
 	print("bridge_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -98,3 +99,31 @@ func _mid_rally() -> void:
 	v.bridge.set_on(false)
 	Rally.stop()
 	v.queue_free()
+
+
+## The live inbox holds old open questions: only urgent ones are a need.
+func _old_questions() -> void:
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage")
+	src.set_process(false)
+	src.seek(20.0)
+	var line: Dictionary = src.state_at(20.0)
+	line["inbox"] = {"open": 22, "urgent": 0}
+	Rally.ingest(line)
+	v.bridge.set_on(true)
+	_check(not v.bridge.queue.need and not v.voyage.holding(), "22 open questions, none urgent: no need, no hold")
+	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()
+	var w := _fresh()
+	src = Rally.use_synthetic("voyage")
+	src.set_process(false)
+	src.seek(20.0)
+	line = src.state_at(20.0)
+	line["inbox"] = {"open": 22, "urgent": 1}
+	Rally.ingest(line)
+	w.bridge.set_on(true)
+	_check(w.bridge.queue.need, "one urgent among them: the operator is needed")
+	w.bridge.set_on(false)
+	Rally.stop()
+	w.queue_free()
