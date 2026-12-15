@@ -80,7 +80,9 @@ func _on_changed() -> void:
 		return
 	_adopted = true
 	var open := bool(Rally.state["rally"].get("open", false))
-	var need := int(Rally.state.get("inbox", {}).get("open", 0)) > 0
+	# Operator needed is an URGENT item in the inbox, as the watchman sigil
+	# reads it; open items are old questions and can sit there for weeks.
+	var need := int(Rally.state.get("inbox", {}).get("urgent", 0)) > 0
 	queue.adopt(open, need)
 	print("bridge: linked; the rally is %s%s" % ["open" if open else "not open",
 		", the operator needed" if need else ""])
