@@ -73,6 +73,9 @@ var tree_shown := true
 var chrono_shown := true
 ## Rally mode: the tree draws Rally, not Workspace. Persists like zen.
 var rally := false
+## What the prefs hold for rally mode: only R changes it, so a launch with
+## `--rally` and a later save (T, H, ...) leave it as it was.
+var _rally_saved := false
 ## A synthetic scenario from `--rally-scripted`, or "" for the live rally.
 var _rally_scenario := ""
 ## The tree is fading out to change source; it fades back in once it has.
@@ -154,7 +157,7 @@ func _ready() -> void:
 	Workspace.windows_moved.connect(_on_windows_moved)
 	hull.laid_out.connect(_update_passthrough)
 	_load_prefs()
-	_rally_args()
+	_rally_args(OS.get_cmdline_user_args())
 	_start_rally()
 	tree.set_source(Rally if rally else Workspace)
 	if persist:
@@ -578,6 +581,7 @@ func set_rally(on: bool) -> void:
 	if on == rally:
 		return
 	rally = on
+	_rally_saved = on
 	_start_rally()
 	_swap_due = true
 	_save_prefs()
@@ -585,8 +589,7 @@ func set_rally(on: bool) -> void:
 
 ## `--rally` starts in rally mode; `--rally-scripted <scenario>` too, on a
 ## synthetic rally. Neither is saved unless R is pressed after.
-func _rally_args() -> void:
-	var args := OS.get_cmdline_user_args()
+func _rally_args(args: PackedStringArray) -> void:
 	if "--rally" in args:
 		rally = true
 	var at := args.find("--rally-scripted")
@@ -725,7 +728,7 @@ func _load_prefs() -> void:
 	fake_wallpaper = bool(cfg.get_value("look", "wallpaper", false))
 	hud = bool(cfg.get_value("look", "hud", true))
 	tree_shown = bool(cfg.get_value("look", "tree", true))
-	rally = bool(cfg.get_value("look", "rally", false))
+	_read_rally(cfg)
 	_hud_alpha = 1.0 if hud else 0.0
 	_tree_alpha = 1.0 if tree_shown else 0.0
 	chrono_shown = bool(cfg.get_value("look", "chrono", true))
@@ -759,6 +762,16 @@ func _load_prefs() -> void:
 	_hand.post((Zen.resume if zen else Zen.settle).bind(_rec), _on_zen_done)
 
 
+## Rally mode in the prefs: what R last set, never what the args asked.
+func _read_rally(cfg: ConfigFile) -> void:
+	_rally_saved = bool(cfg.get_value("look", "rally", false))
+	rally = _rally_saved
+
+
+func _write_rally(cfg: ConfigFile) -> void:
+	cfg.set_value("look", "rally", _rally_saved)
+
+
 func _save_prefs() -> void:
 	if not persist:
 		return
@@ -767,7 +780,7 @@ func _save_prefs() -> void:
 	cfg.set_value("look", "wallpaper", fake_wallpaper)
 	cfg.set_value("look", "hud", hud)
 	cfg.set_value("look", "tree", tree_shown)
-	cfg.set_value("look", "rally", rally)
+	_write_rally(cfg)
 	cfg.set_value("look", "chrono", chrono_shown)
 	Zen.save_prefs(cfg, _seen)
 	# The layout as loaded, under the layout as it stands: a save before
