@@ -44,8 +44,9 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
 - **Watchman sigil:** an arc per submission waiting (gold once read), the team-check sweep on
   the outer ring, a centre count and up to three lines. Rabbits and a reason when Rally is
   unreachable. *(03)*
-- **Lamps in the helper:** a `--lamps` line covering rally, marshal, digest and ci-local, plus
-  `/tmp` and `/` gauges. Linux first. *(03)*
+- **Lamplighter report contract** (replaces "lamps in the helper", D16): the lamplighter publishes a
+  health report (daemons, `/tmp`, disk), yggrally passes it through, and a stale report counts as a
+  stall. *(01, 03)*
 - **Lamplighter sigil:** four lamps, two gauges and "n / 4 LIT", with the dark lamp's reason
   shown. *(03)*
 - **Ledger rail:** record ticks, verify ticks, the roadmap bracket and %, and the last-records
