@@ -1,5 +1,5 @@
 extends Node2D
-## The gate: Cowboy Bebop's astral gate as the drive's gear 3. A ring far
+## The gate: Cowboy Bebop's astral gate as the drive's gear 6. A ring far
 ## ahead on the heading grows as we close on it (constant speed through
 ## depth, so it swells slowly and then rushes), we pass through, and the
 ## tunnel is rings rushing past with gold beacons and the walls' hairlines

@@ -1,6 +1,6 @@
 extends Node2D
 ## Ether currents: Outlaw Star's space as streams the ship rides, the
-## drive's gear 4. Hairline ribbons running the length of the flight,
+## drive's gear 3. Hairline ribbons running the length of the flight,
 ## from far ahead at the vanishing point out past the rim. The current is
 ## continuous, never an object: along each ribbon a slow swell of light
 ## and the ribbon's own sway both run inward toward the bow at one speed,
