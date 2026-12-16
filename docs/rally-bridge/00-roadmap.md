@@ -81,6 +81,19 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
   SPEC "Cost at idle". *(02, 04)*
 - **Doc drift:** the gear numbers in the headers of gate.gd:2 and ether.gd:2. *(04)*
 
+### M6 — The voyage loop (Josh, 12-16: "sit down at the cockpit, decide on a rally for the day, tell the watchman through the TUI; the watchman coordinates the teams; the cockpit cycles through travel sequences until the agents have finished, and goes back to idle when all the agents are idle")
+- **Drive pace from running jobs (D6), not yet built:** in rally mode the drive reads `Rally` teams'
+  `running`, not workspace CPU. More running teams, a faster cruise. *(found missing 12-16)*
+- **Idle when every team is idle:** a rally is open but no team has run for a while, so the ship
+  eases down to idle (engine off, the void still beautiful). The first job anywhere resumes the cruise.
+  This is distinct from the hold (operator needed, D7) and the berth (closed, D9).
+- **The destination:** the gate on open, and the chrono, name where we're going: the rally's name,
+  which Josh chooses.
+- **The watchman's side (process, not code):** Josh names a destination in the watchman's TUI.
+  The watchman opens the rally, writes or chooses its roadmap, and assigns the available teams;
+  `rally open-rally` already exists.
+- **The first live voyage:** Josh picks a real destination and watches it from open to berth.
+
 ### Not in YGG
 - `marshal-shim roster --watch` (push instead of a 30 s spawn) belongs on Marshal's roadmap. *(01)*
 
