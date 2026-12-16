@@ -10,7 +10,7 @@ extends Node2D
 ##   anything else         what, why and since, and who keeps it
 ## Its one action, "Open in Rally", runs `rally view --window --at <route>`
 ## (RAL-208, jade-blenny), which opens the viewer there or brings its window
-## forward. The cockpit stays read-only (viewer.json): it never ticks an
+## forward; it runs as a polled child process, never waited on. The cockpit stays read-only (viewer.json): it never ticks an
 ## item off or wakes a team. Where that's done somewhere else, the card
 ## says so and where (the held-actions rule). When the installed rally has
 ## no --window, the card says that and launches nothing.
@@ -49,20 +49,22 @@ var content := {}
 var outcome := ""
 var _alpha := 0.0
 var _font: Font
-var _thread: Thread
 ## Whether the installed rally has --window: -1 unknown, 0 no, 1 yes.
 var _window := -1
+## The launch in flight: its pid (-1 none), pipes, stage ("help", "open"),
+## route and start (s).
+var _pid := -1
+var _pipe := {}
+var _stage := ""
+var _route := ""
+var _launched_at := 0.0
+var _said_slow := false
 
 
 func _ready() -> void:
 	_font = Palette.FONT
 	z_index = 11
 	visible = false
-
-
-func _exit_tree() -> void:
-	if _thread != null and _thread.is_started():
-		_thread.wait_to_finish()
 
 
 ## Open on the band's item (Register.shown(), with its key).
@@ -215,35 +217,97 @@ func _height() -> float:
 
 # --- The action ------------------------------------------------------------------
 
-## Open in Rally: `rally view --window --at <route>`, off the main thread
-## (it returns in about 2 s with one JSON line, or fails with a reason).
+## Open in Rally: `rally view --window --at <route>`, as a child process
+## polled from _process. Nothing here ever waits on it: the main thread
+## never blocks, whatever rally does (RAL-208 detaches and returns in about
+## 2 s, but a rally that stayed in the foreground must not freeze the
+## cockpit). One launch at a time: another click while one runs is refused,
+## and the card says so. Past LAUNCH_SLOW the card stops waiting and says
+## the window is Rally's now; the process is left to itself.
+const LAUNCH_SLOW := 8.0
+
+## The rally command and how long to wait on it (a probe uses a fake).
+var rally_cmd := "rally"
+var launch_slow := LAUNCH_SLOW
+
 func act() -> void:
 	var route := str(content.get("route", ""))
-	if route == "" or (_thread != null and _thread.is_alive()):
+	if route == "":
 		return
-	if _thread != null:
-		_thread.wait_to_finish()
+	if launching():
+		outcome = "already opening Rally: one at a time"
+		queue_redraw()
+		return
+	_route = route
 	outcome = "opening Rally…"
 	queue_redraw()
-	_thread = Thread.new()
-	_thread.start(_launch.bind(route))
-
-
-func _launch(route: String) -> void:
 	if _window < 0:
-		var help := []
-		OS.execute("rally", ["view", "--help"], help, true)
-		_window = 1 if "--window" in "".join(help) else 0
-	if _window == 0:
-		_done.call_deferred("needs `rally view --window` (RAL-208), not installed yet: open Rally's viewer at %s" % route)
-		return
-	var out := []
-	var code := OS.execute("rally", ["view", "--window", "--at", route], out, true)
-	var text := "".join(out).strip_edges()
-	if code == 0:
-		_done.call_deferred("opened in Rally: %s" % route)
+		_spawn("help", ["view", "--help"])
 	else:
-		_done.call_deferred("Rally couldn't open it (%d): %s" % [code, text.get_slice("\n", text.get_slice_count("\n") - 1)])
+		_open()
+
+
+## Whether a launch is still in flight.
+func launching() -> bool:
+	return _pid >= 0 and OS.is_process_running(_pid)
+
+
+func _open() -> void:
+	if _window == 0:
+		_done("needs `rally view --window` (RAL-208), not installed yet: open Rally's viewer at %s" % _route)
+		return
+	_spawn("open", ["view", "--window", "--at", _route])
+
+
+func _spawn(stage: String, args: Array) -> void:
+	var p := OS.execute_with_pipe(rally_cmd, PackedStringArray(args), false)
+	if p.is_empty():
+		_done("couldn't run rally (is it on PATH?)")
+		return
+	_stage = stage
+	_pipe = p
+	_pid = int(p["pid"])
+	_said_slow = false
+	_launched_at = Time.get_ticks_msec() / 1000.0
+
+
+## Poll the child without waiting on it; read its pipes only once it ended.
+func _poll() -> void:
+	if _pid < 0:
+		return
+	if OS.is_process_running(_pid):
+		if _stage == "open" and not _said_slow and Time.get_ticks_msec() / 1000.0 - _launched_at > launch_slow:
+			_said_slow = true
+			_done("Rally's window is its own now (the command is still running)")
+		return
+	var code := OS.get_process_exit_code(_pid)
+	var out := _drain(_pipe.get("stdio"))
+	var err := _drain(_pipe.get("stderr"))
+	_pid = -1
+	_pipe = {}
+	match _stage:
+		"help":
+			_window = 1 if "--window" in out else 0
+			_open()
+		"open":
+			if code == 0:
+				_done("opened in Rally: %s" % _route)
+			else:
+				var why := err.strip_edges()
+				why = why.get_slice("\n", why.get_slice_count("\n") - 1) if why != "" else "no reason given"
+				_done("Rally couldn't open it (%d): %s" % [code, why])
+
+
+static func _drain(f) -> String:
+	if not f is FileAccess:
+		return ""
+	var bytes := PackedByteArray()
+	for i in 64:
+		var b: PackedByteArray = f.get_buffer(4096)
+		bytes.append_array(b)
+		if b.size() < 4096:
+			break
+	return bytes.get_string_from_utf8()
 
 
 func _done(what: String) -> void:
@@ -255,6 +319,7 @@ func _done(what: String) -> void:
 # --- Drawing ---------------------------------------------------------------------
 
 func _process(dt: float) -> void:
+	_poll()
 	var target := 1.0 if shown else 0.0
 	if _alpha == target:
 		return

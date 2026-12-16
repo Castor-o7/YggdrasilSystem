@@ -117,6 +117,41 @@ func _ready() -> void:
 	_key(main, KEY_A)
 	_check(not card.shown, "any key closes it")
 
+	# A rally whose --window stays in the foreground: the cockpit never waits.
+	var fake := ProjectSettings.globalize_path("user://fake-rally.sh")
+	var f := FileAccess.open(fake, FileAccess.WRITE)
+	f.store_string("#!/bin/sh\ncase \"$*\" in *--help*) echo '  --window  open it in a window'; exit 0;; esac\nexec sleep 30\n")
+	f.close()
+	OS.execute("chmod", ["+x", fake])
+	var base := 0
+	var b0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - b0 < 600:
+		var g0 := Time.get_ticks_msec()
+		await _frames(1)
+		base = maxi(base, Time.get_ticks_msec() - g0)
+	card.rally_cmd = fake
+	card.launch_slow = 1.5
+	card._window = -1
+	_click(main, main.band_rect().get_center())
+	_click(main, card.action_rect().get_center())
+	var worst := 0
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 600:
+		var f0 := Time.get_ticks_msec()
+		await _frames(1)
+		worst = maxi(worst, Time.get_ticks_msec() - f0)
+	_check(card.launching() and worst < base + 150, "a launch that stays in the foreground: frames keep coming (worst %d ms, idle %d ms)" % [worst, base])
+	_click(main, card.action_rect().get_center())
+	_check(card.outcome.contains("one at a time"), "a second click while it runs is refused: %s" % card.outcome)
+	while Time.get_ticks_msec() - t0 < 2500:
+		await _frames(1)
+	_check(card.outcome.contains("its own now"), "past the wait, the card stops waiting: %s" % card.outcome)
+	OS.kill(card._pid)
+	card.rally_cmd = "rally"
+	card._window = -1
+	card._pid = -1
+	_key(main, KEY_ESCAPE)
+
 	# Desktop mode: the band joins the click area only while it shows an item.
 	main.desktop = true
 	main._update_passthrough()
