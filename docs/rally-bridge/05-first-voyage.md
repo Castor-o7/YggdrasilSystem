@@ -1,0 +1,55 @@
+# 05 — The first live voyage
+
+A runbook for M6's last piece: Josh picks a destination and watches the
+voyage from open to berth (YGG-36).
+
+## 1. Name the destination
+
+In the watchman's TUI, Josh says where we're going and what the work is:
+"Open a rally to <destination>, on <projects>." The destination is the
+rally's name. Its first word is the rally's number on the chrono, so it
+can start with one, as `0xD Hearth` does.
+
+## 2. The watchman opens the rally
+
+    rally open-rally --name "0xD Hearth" --project YGG --project RAL \
+      --team <nickname> --team <nickname>
+
+The watchman writes or chooses each project's roadmap (`<PREFIX>-0`) and
+assigns the teams. Teams join later with `rally rally-session`, and
+projects with `rally rally-project`.
+
+## 3. Start the cockpit in rally mode
+
+    dist/linux/YggdrasilSystem.x86_64 --rally
+
+Or press R in a running cockpit. The helper reads the service with the
+viewer's read-only pairing, `~/.config/rally/viewer.json`. Without it the
+chrono says RALLY · NO LINK and the tree stays bare.
+
+## 4. What Josh sees
+
+| Moment | On screen |
+|---|---|
+| Linking | Chrono: RALLY · LINKING, then `RALLY 0xD · T+00:00`. |
+| Depart | From a berth the ship departs, then the gate, which names the destination (YGG-34). |
+| Started late | Started mid-rally, the cockpit skips the gate: a cruise leg, already under way. |
+| Cruise | The tree grows a branch per team. The drive's pace follows `Rally.running_count()`: more teams at work, a faster cruise (YGG-31). |
+| Landings | A merge is a warp, at most one every 10 minutes; the rest fold into it. |
+| Operator needed | An urgent inbox item: a squall, then a hold until it's answered. |
+| All idle | No team has run for the idle window: the engine eases down to idle, the void still moving. The first job anywhere resumes the cruise (YGG-32). |
+| Feed lost | The tree freezes as it was, then dims; the chrono says RALLY · NO LINK. |
+
+## 5. End the voyage
+
+    rally close-rally --note "<why: done, or stopped for the day>"
+
+The ship makes its arrival and berths. It stays berthed until the next
+rally opens.
+
+## Dry run
+
+`--rally-scripted voyage_day` plays the same day in 110 s: open at 5 s,
+four teams run, all idle from 35 s to 75 s, one resumes until 100 s,
+close at 110 s. Stills of each step: `screenshots/first-voyage/`
+(pending YGG-31, YGG-32 and YGG-35).
