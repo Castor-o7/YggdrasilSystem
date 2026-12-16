@@ -177,13 +177,46 @@ class StateTests(Fixture):
 		r["/v1/rallies"]["open"]["seq"] = 20
 		f = self.feed(FakeService(r), self.roster_cmd({"read_at": NOW, "sessions": []}))
 		v = f.state(True)["rally"]["voyage"]
-		self.assertEqual(v, {"done": 2, "open": 2, "total": 4, "since_seq": 20, "complete": True})
+		self.assertEqual(v, {"done": 2, "open": 2, "total": 4, "pct": 50, "since_seq": 20, "complete": True})
 		recs.append(record(38, "verify", "t", story="YGG-6"))
 		v = f.state(False)["rally"]["voyage"]
 		self.assertEqual((v["done"], v["open"], v["total"]), (3, 1, 4), "read on from where it stopped")
 		r["/v1/rallies"]["open"]["seq"] = 36
 		v = f.state(False)["rally"]["voyage"]
 		self.assertEqual(v["total"], 1, "a new rally starts its own count")
+
+	def test_voyage_pct_fresh_rises_falls_on_send_back_and_berth(self):
+		recs = [record(20, "open_rally", "t", story="")]
+		r = routes(recs)
+		r["/v1/rallies"] = {"open": {"name": "0xE Why", "projects": ["YGG"], "seq": 20, "at_ms": NOW},
+			"rallies": [{"name": "0xE Why", "seq": 20},
+				{"name": "0xD Roster", "seq": 5, "closed": {"seq": 19, "at_ms": NOW - 5}},
+				{"name": "0xC Bridge", "seq": 1, "closed": {"seq": 4, "at_ms": NOW - 9}}]}
+		f = self.feed(FakeService(r), self.roster_cmd({"read_at": NOW, "sessions": []}))
+		def voyage():
+			return f.state(False)["rally"]["voyage"]
+		v = voyage()
+		self.assertEqual((v["total"], v["pct"]), (0, 0), "fresh: no stories, 0%")
+		recs += [record(21, "claim", "t", story="YGG-1"), record(22, "claim", "t", story="YGG-2"),
+			record(23, "verify", "t", story="YGG-1")]
+		self.assertEqual(voyage()["pct"], 50)
+		recs += [record(24, "claim", "t", story="YGG-3"), record(25, "claim", "t", story="YGG-4")]
+		v = voyage()
+		self.assertEqual((v["done"], v["total"], v["pct"]), (1, 4, 50), "a new claim doesn't take ground back")
+		recs += [record(26, "verify", "t", story="YGG-2")]
+		self.assertEqual(voyage()["pct"], 50, "2 / 4 is 50%: held, not lower")
+		recs += [record(27, "verify", "t", story="YGG-3")]
+		self.assertEqual(voyage()["pct"], 75)
+		recs += [record(28, "submit", "t", story="YGG-4"), record(29, "send_back", "t", story="YGG-3")]
+		self.assertEqual(voyage()["pct"], 50, "a send-back takes it down: 2 / 4")
+		r["/v1/rallies"]["open"] = None
+		r["/v1/rallies"]["rallies"][0]["closed"] = {"seq": 30, "at_ms": NOW}
+		d = f.state(False)["rally"]
+		self.assertEqual(d, {"open": False, "last": {"name": "0xE Why", "closed_at_ms": NOW}}, "berth: the last rally")
+		r["/v1/rallies"]["open"] = {"name": "0xF Next", "projects": ["YGG"], "seq": 31, "at_ms": NOW}
+		recs += [record(31, "open_rally", "t", story="")]
+		v = voyage()
+		self.assertEqual((v["total"], v["pct"], v["since_seq"]), (0, 0, 31), "reopened: fresh again")
 
 
 	def test_urgent_items_for_the_card(self):

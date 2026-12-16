@@ -43,6 +43,7 @@ extends RallySource
 
 ## The scripted rally, named as Josh names one: number, destination, what for.
 const NAME := "0xC Yggdrasil: the rally bridge"
+const LAST_NAME := "0xB The one before"   # the voyage scenarios' berth before theirs opens
 const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
@@ -157,6 +158,35 @@ func _rally_open(t: float) -> bool:
 		"voyage_day":
 			return t >= DAY_OPEN_AT and t < DAY_CLOSE_AT
 	return true
+
+
+## When this scenario's rally opens; outside the voyage scenarios, long ago.
+func _opened_at() -> float:
+	match scenario:
+		"voyage":
+			return 5.0
+		"voyage_day":
+			return DAY_OPEN_AT
+	return -OPENED_AGO
+
+
+## The voyage counter at t, as the helper counts it (YGG-65, YGG-69): fresh
+## (no stories) for its first 6 s, then a story claimed every 6 s up to 6
+## and one verified every 9 s after a 10 s start; the percentage only rises.
+## Outside the voyage scenarios, a rally well under way.
+func _voyage_at(t: float) -> Dictionary:
+	if not scenario in ["voyage", "voyage_day"]:
+		return {"done": 14, "open": 3, "total": 17, "pct": 82, "since_seq": HEAD0, "complete": true}
+	var since := t - _opened_at()
+	var claimed := clampi(int(since / 6.0), 0, 6)
+	var done := clampi(int((since - 10.0) / 9.0), 0, claimed)
+	var high := 0                  # nothing is sent back here: the best so far
+	for s in range(0, int(since) + 1):
+		var c := clampi(int(s / 6.0), 0, 6)
+		if c > 0:
+			high = maxi(high, (100 * clampi(int((s - 10.0) / 9.0), 0, c)) / c)
+	return {"done": done, "open": claimed - done, "total": claimed,
+		"pct": high, "since_seq": HEAD0, "complete": true}
 
 
 ## Whether a team runs a job at t.
@@ -312,7 +342,14 @@ func state_at(t: float) -> Dictionary:
 		d["rally"] = {"open": open, "name": NAME, "projects": ["DSM"],
 			"opened_at_ms": _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-OPENED_AGO)}
 		if open:
-			d["rally"]["voyage"] = {"done": 14, "open": 3, "total": 17, "since_seq": HEAD0, "complete": true}
+			d["rally"]["voyage"] = _voyage_at(t)
+		else:
+			# In berth the last rally reads 100% (YGG-69): the one before
+			# until this one opens, then this one once it closes.
+			d["rally"].erase("name")
+			d["rally"].erase("projects")
+			d["rally"].erase("opened_at_ms")
+			d["rally"]["last"] = {"name": NAME if _opened_at() < t else LAST_NAME, "closed_at_ms": _ms(t)}
 		d["ledger"] = {"head": _head(t)}
 		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]
 		d["waiting"] = {"count": 2, "rows": [

@@ -8,9 +8,12 @@ extends Node
 ##     and the counts must be those of the service's states.
 ##  2. The cockpit on the live helper: the rail must read
 ##     "VOYAGE <n> · done / total", the same counts, and no ROADMAP.
-## Windowed it keeps a still of the rail's right end in
-## screenshots/voyage/. With no rally open, or the service unreachable, it
-## says so and passes: there's nothing to count.
+##  0. First, on the synthetic voyage (YGG-69): closed (berth: the last
+##     rally at 100%), reopened fresh ("· 0%"), open ("done / total ·
+##     pct%", only rising), and closed again at 100%.
+## Windowed it keeps a still of the rail's right end for each, in
+## screenshots/voyage/. With no rally open, or the service unreachable, the
+## live part says so and passes: there's nothing to count.
 ##   godot --headless --path game res://tools/voyage_probe.tscn
 ## Exits 1 on any failure.
 
@@ -20,12 +23,19 @@ var _fails := 0
 var _checks := 0
 
 
+var _main: Node
+
+
 func _ready() -> void:
 	OS.low_processor_usage_mode = false
+	_main = load("res://scenes/main.tscn").instantiate()
+	_main.persist = false
+	add_child(_main)
+	await _cases()
 	var dump := _dump()
 	if dump.is_empty() or not dump.get("open", false):
-		print("voyage_probe: nothing to count (%s)" % ("no reply" if dump.is_empty() else "no rally open"))
-		get_tree().quit(0)
+		print("  live: nothing to count (%s)" % ("no reply" if dump.is_empty() else "no rally open"))
+		_finish()
 		return
 	var v: Dictionary = dump["voyage"]
 	var done := 0
@@ -44,37 +54,91 @@ func _ready() -> void:
 	_check(v.get("complete", false), "the tally read to the ledger's head")
 	print("  %s: %d stories since record %d, %d done, %d open" % [dump["name"], total, v["since_seq"], done, int(v["open"])])
 
-	var main: Node = load("res://scenes/main.tscn").instantiate()
-	main.persist = false
-	add_child(main)
 	Rally.use_helper()
 	var waited := 0.0
 	while not Rally.state.get("rally", {}).has("voyage") and waited < 60.0:
 		await get_tree().create_timer(0.25).timeout
 		waited += 0.25
-	var ledger: Node2D = main.get_node("Hull").ledger
-	var want := "VOYAGE %s · %d / %d" % [CLOCK.rally_number(str(dump["name"])), int(v["done"]), int(v["total"])]
+	var ledger: Node2D = _main.get_node("Hull").ledger
+	var want := _want(dump)
 	var got: String = ledger._voyage()
 	if got != want:          # a record may have landed between the two reads
 		dump = _dump()
-		v = dump.get("voyage", v)
-		want = "VOYAGE %s · %d / %d" % [CLOCK.rally_number(str(dump.get("name", ""))), int(v["done"]), int(v["total"])]
+		want = _want(dump)
 	_check(got == want, "the rail reads %s (want %s)" % [got, want])
-	if DisplayServer.get_name() != "headless":
-		for i in 12:
-			await get_tree().process_frame
-		await RenderingServer.frame_post_draw
-		var img := get_viewport().get_texture().get_image()
-		var dir := ProjectSettings.globalize_path("res://../screenshots/voyage")
-		DirAccess.make_dir_recursive_absolute(dir)
-		var y := int(ledger.y)
-		var w := img.get_width()
-		img.get_region(Rect2i(0, y - 30, w, 80)).save_png("%s/rail.png" % dir)
-		img.get_region(Rect2i(w - 520, y - 30, 520, 80)).save_png("%s/rail_right.png" % dir)
-		img.save_png("%s/whole.png" % dir)
+	await _still("live")
+	_finish()
+
+
+func _finish() -> void:
 	Rally.stop()
 	print("voyage_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+## The rail's text for a --voyage dump.
+static func _want(dump: Dictionary) -> String:
+	var v: Dictionary = dump.get("voyage", {})
+	var num := CLOCK.rally_number(str(dump.get("name", "")))
+	if int(v.get("total", 0)) <= 0:
+		return "VOYAGE %s · 0%%" % num
+	return "VOYAGE %s · %d / %d · %d%%" % [num, int(v["done"]), int(v["total"]), int(v.get("pct", 0))]
+
+
+## Fresh, open, closed and reopened, on the synthetic voyage (YGG-69).
+func _cases() -> void:
+	var ledger: Node2D = _main.get_node("Hull").ledger
+	var src := Rally.use_synthetic("voyage")
+	var before := CLOCK.rally_number(src.LAST_NAME)
+	var ours := CLOCK.rally_number(src.NAME)
+	src.seek(2.0)
+	await _frames(4)
+	_check(ledger._voyage() == "VOYAGE %s · 100%%" % before, "closed: the last rally has arrived (%s)" % ledger._voyage())
+	await _still("closed_before")
+	src.seek(6.0)
+	await _frames(4)
+	_check(ledger._voyage() == "VOYAGE %s · 0%%" % ours, "reopened, fresh: 0%%, no n/0 (%s)" % ledger._voyage())
+	await _still("fresh")
+	var last := -1
+	var rising := true
+	for k in range(12, 80, 3):
+		src.seek(float(k))
+		await _frames(2)
+		var text: String = ledger._voyage()
+		var pct := int(text.get_slice("·", 2).strip_edges().trim_suffix("%")) if text.count("·") == 2 else -1
+		rising = rising and pct >= last and pct >= 0
+		last = pct
+	_check(rising and last > 0, "open: done / total · pct%%, only rising (ends %d%%)" % last)
+	src.seek(50.0)
+	await _frames(4)
+	var open: String = ledger._voyage()
+	_check(open.begins_with("VOYAGE %s · " % ours) and open.count("·") == 2 and open.ends_with("%"),
+		"open: reads done / total · pct%% (%s)" % open)
+	await _still("open")
+	src.seek(85.0)
+	await _frames(4)
+	_check(ledger._voyage() == "VOYAGE %s · 100%%" % ours, "closed: 100%%, whatever was left open (%s)" % ledger._voyage())
+	await _still("closed")
+	Rally.stop()
+
+
+## Windowed: the rail's right end, as screenshots/voyage/<name>.png.
+func _still(name: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	await _frames(12)
+	await RenderingServer.frame_post_draw
+	var img := get_viewport().get_texture().get_image()
+	var dir := ProjectSettings.globalize_path("res://../screenshots/voyage")
+	DirAccess.make_dir_recursive_absolute(dir)
+	var y := int(_main.get_node("Hull").ledger.y)
+	var w := img.get_width()
+	img.get_region(Rect2i(w - 520, y - 30, 520, 80)).save_png("%s/%s.png" % [dir, name])
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await get_tree().process_frame
 
 
 ## What the helper prints for --voyage, run from this checkout's helper.

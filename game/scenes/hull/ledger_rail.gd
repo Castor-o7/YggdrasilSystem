@@ -194,17 +194,26 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 	draw_string(font, Vector2(left, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.dim(light, 0.45))
 
 
-## The open rally's own stories (YGG-65): "VOYAGE 0xD · 24 / 26", verified
-## of those claimed or recorded since its open-rally record, as the helper
-## counts them from the ledger. Nothing with no rally open. The lifetime
-## roadmap count is the dashboard's, not the hull's.
+## The open rally's own stories (YGG-65), as the helper counts them from
+## the ledger since its open-rally record: "VOYAGE 0xE · 24 / 26 · 92%".
+## A fresh rally with none yet reads "VOYAGE 0xE · 0%"; in berth the last
+## rally has arrived, "VOYAGE 0xD · 100%", whatever it left open (YGG-69).
+## The percentage is the helper's: it only rises unless a story is sent
+## back. The lifetime roadmap count is the dashboard's, not the hull's.
 func _voyage() -> String:
 	var r: Dictionary = Rally.state.get("rally", {})
-	var v = r.get("voyage")
-	if not r.get("open", false) or not v is Dictionary:
+	if not r.get("open", false):
+		var last = r.get("last")
+		if last is Dictionary:
+			return "VOYAGE %s · 100%%" % CLOCK.rally_number(str(last.get("name", "")))
 		return ""
-	var text := "VOYAGE %s · %d / %d" % [CLOCK.rally_number(str(r.get("name", ""))),
-		int(v.get("done", 0)), int(v.get("total", 0))]
+	var v = r.get("voyage")
+	if not v is Dictionary:
+		return ""
+	var num := CLOCK.rally_number(str(r.get("name", "")))
+	var total := int(v.get("total", 0))
+	var text := "VOYAGE %s · 0%%" % num if total <= 0 else \
+		"VOYAGE %s · %d / %d · %d%%" % [num, int(v.get("done", 0)), total, int(v.get("pct", 0))]
 	if not v.get("complete", true):
 		text += " …"
 	return text

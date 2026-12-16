@@ -717,7 +717,8 @@ text.
     {"kind":"state", "interval":30,
      "service":{"up":true, "commit", "read_at_ms"} | {"up":false, "reason", "since_ms"},
      "rally":{"open", "name", "projects", "opened_at_ms",         # only with the service up,
-              "voyage"?:{"done", "open", "total", "since_seq", "complete"}},
+              "voyage"?:{"done", "open", "total", "pct", "since_seq", "complete"}}
+           | {"open":false, "last"?:{"name", "closed_at_ms"}},
      "ledger":{"head"},                                            # as are the rest of
      "roadmaps":[{"prefix", "done", "total", "cleared"}],          # these, to "teams"
      "waiting":{"count", "rows":[{"story", "part"?, "team", "age_ms", "read_commit"?}]},
@@ -806,9 +807,14 @@ token only once the certificate matches. It never touches the viewer's
   the rally's projects (`-0` aside) with a lifecycle record since then
   counts by its latest: done once verified, open while claimed,
   submitted or sent back; one only reserved, or released, isn't counted
-  (a merge or an evidence check moves nothing). The rail's right end
-  draws it as "VOYAGE 0xD · 24 / 26" (done / done + open), with "…"
-  while the replay hasn't reached the head. `yggrally --voyage` prints
+  (a merge or an evidence check moves nothing). `pct` is done over done
+  + open, floored, and it only rises within a voyage: a story claimed
+  later doesn't take ground back, a send-back does (YGG-69). The rail's
+  right end draws "VOYAGE 0xE · 24 / 26 · 92%", "VOYAGE 0xE · 0%" for a
+  fresh rally with no stories yet, and in berth the last rally
+  (`rally.last`, the newest closed one) at "VOYAGE 0xD · 100%": closing
+  is arrival, whatever was left open. "…" follows while the replay
+  hasn't reached the head. `yggrally --voyage` prints
   the tally with the service's own state of each story beside it;
   tools/voyage_probe checks one by the other on the real ledger and
   then the rail's text.

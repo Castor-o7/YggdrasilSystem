@@ -465,9 +465,10 @@ class Feed:
 		if seq <= 0:
 			return None
 		if self.voyage is None or self.voyage["seq"] != seq:
-			self.voyage = {"seq": seq, "after": seq, "stories": {}}
+			self.voyage = {"seq": seq, "after": seq, "stories": {}, "high": 0}
 		v = self.voyage
 		head = v["after"]
+		sent_back = False
 		for _ in range(VOYAGE_PAGES):
 			page = self.service.get("/v1/export?after=%d" % v["after"])
 			for row in page.get("records", []):
@@ -480,6 +481,7 @@ class Feed:
 				story = str(body.get("story", ""))
 				if state and story:
 					v["stories"][story] = state
+					sent_back = sent_back or state == "sent_back"
 			head = int(page["head"]["seq"])
 			if v["after"] >= head or not page.get("records"):
 				break
@@ -487,8 +489,24 @@ class Feed:
 			if any(k.startswith(p + "-") for p in projects) and not k.endswith("-0")}
 		done = sum(1 for st in ours.values() if st == "verified")
 		still = sum(1 for st in ours.values() if st in VOYAGE_OPEN)
-		return {"done": done, "open": still, "total": done + still, "since_seq": seq,
+		# The percentage only rises in a voyage (YGG-69): a story claimed
+		# after others landed doesn't take the ground back; a send-back does.
+		pct = (100 * done) // (done + still) if done + still else 0
+		v["high"] = pct if sent_back else max(v["high"], pct)
+		return {"done": done, "open": still, "total": done + still, "pct": v["high"], "since_seq": seq,
 			"complete": v["after"] >= head}
+
+	@staticmethod
+	def _last_rally(rallies):
+		"""The newest closed rally, as {"name", "closed_at_ms"}, or None."""
+		best = None
+		for r in rallies.get("rallies") or []:
+			c = r.get("closed") if isinstance(r, dict) else None
+			if isinstance(c, dict) and (best is None or int(c.get("seq", 0)) > int(best["closed"].get("seq", 0))):
+				best = r
+		if best is None:
+			return None
+		return {"name": str(best.get("name", "")), "closed_at_ms": int(best["closed"].get("at_ms", 0))}
 
 	def voyage_check(self):
 		"""--voyage: the open rally's tally with each story's state beside the
@@ -560,6 +578,11 @@ class Feed:
 			if whoami.get("commit"):
 				line["service"]["commit"] = str(whoami["commit"])[:12]
 			line["rally"] = {"open": bool(open_rally)}
+			if not open_rally:
+				# In berth the last voyage has arrived: it reads 100% (YGG-69).
+				last = self._last_rally(rallies)
+				if last is not None:
+					line["rally"]["last"] = last
 			if open_rally:
 				line["rally"].update({"name": open_rally.get("name", ""), "projects": projects,
 					"opened_at_ms": int(open_rally.get("at_ms", 0))})
