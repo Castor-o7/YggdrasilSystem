@@ -465,10 +465,9 @@ class Feed:
 		if seq <= 0:
 			return None
 		if self.voyage is None or self.voyage["seq"] != seq:
-			self.voyage = {"seq": seq, "after": seq, "stories": {}, "high": 0}
+			self.voyage = {"seq": seq, "after": seq, "stories": {}}
 		v = self.voyage
 		head = v["after"]
-		sent_back = False
 		for _ in range(VOYAGE_PAGES):
 			page = self.service.get("/v1/export?after=%d" % v["after"])
 			for row in page.get("records", []):
@@ -481,7 +480,6 @@ class Feed:
 				story = str(body.get("story", ""))
 				if state and story:
 					v["stories"][story] = state
-					sent_back = sent_back or state == "sent_back"
 			head = int(page["head"]["seq"])
 			if v["after"] >= head or not page.get("records"):
 				break
@@ -489,11 +487,9 @@ class Feed:
 			if any(k.startswith(p + "-") for p in projects) and not k.endswith("-0")}
 		done = sum(1 for st in ours.values() if st == "verified")
 		still = sum(1 for st in ours.values() if st in VOYAGE_OPEN)
-		# The percentage only rises in a voyage (YGG-69): a story claimed
-		# after others landed doesn't take the ground back; a send-back does.
+		# As it stands, floored (YGG-69): a new claim lowers it, as it should.
 		pct = (100 * done) // (done + still) if done + still else 0
-		v["high"] = pct if sent_back else max(v["high"], pct)
-		return {"done": done, "open": still, "total": done + still, "pct": v["high"], "since_seq": seq,
+		return {"done": done, "open": still, "total": done + still, "pct": pct, "since_seq": seq,
 			"complete": v["after"] >= head}
 
 	@staticmethod

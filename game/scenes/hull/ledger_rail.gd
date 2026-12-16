@@ -198,8 +198,8 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 ## the ledger since its open-rally record: "VOYAGE 0xE · 24 / 26 · 92%".
 ## A fresh rally with none yet reads "VOYAGE 0xE · 0%"; in berth the last
 ## rally has arrived, "VOYAGE 0xD · 100%", whatever it left open (YGG-69).
-## The percentage is the helper's: it only rises unless a story is sent
-## back. The lifetime roadmap count is the dashboard's, not the hull's.
+## The percentage is the helper's, done over total as it stands. The
+## lifetime roadmap count is the dashboard's, not the hull's.
 func _voyage() -> String:
 	var r: Dictionary = Rally.state.get("rally", {})
 	if not r.get("open", false):

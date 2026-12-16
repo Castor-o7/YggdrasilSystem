@@ -185,7 +185,7 @@ class StateTests(Fixture):
 		v = f.state(False)["rally"]["voyage"]
 		self.assertEqual(v["total"], 1, "a new rally starts its own count")
 
-	def test_voyage_pct_fresh_rises_falls_on_send_back_and_berth(self):
+	def test_voyage_pct_fresh_as_it_stands_and_berth(self):
 		recs = [record(20, "open_rally", "t", story="")]
 		r = routes(recs)
 		r["/v1/rallies"] = {"open": {"name": "0xE Why", "projects": ["YGG"], "seq": 20, "at_ms": NOW},
@@ -202,9 +202,9 @@ class StateTests(Fixture):
 		self.assertEqual(voyage()["pct"], 50)
 		recs += [record(24, "claim", "t", story="YGG-3"), record(25, "claim", "t", story="YGG-4")]
 		v = voyage()
-		self.assertEqual((v["done"], v["total"], v["pct"]), (1, 4, 50), "a new claim doesn't take ground back")
+		self.assertEqual((v["done"], v["total"], v["pct"]), (1, 4, 25), "as it stands: a new claim lowers it")
 		recs += [record(26, "verify", "t", story="YGG-2")]
-		self.assertEqual(voyage()["pct"], 50, "2 / 4 is 50%: held, not lower")
+		self.assertEqual(voyage()["pct"], 50)
 		recs += [record(27, "verify", "t", story="YGG-3")]
 		self.assertEqual(voyage()["pct"], 75)
 		recs += [record(28, "submit", "t", story="YGG-4"), record(29, "send_back", "t", story="YGG-3")]

@@ -808,8 +808,7 @@ token only once the certificate matches. It never touches the viewer's
   counts by its latest: done once verified, open while claimed,
   submitted or sent back; one only reserved, or released, isn't counted
   (a merge or an evidence check moves nothing). `pct` is done over done
-  + open, floored, and it only rises within a voyage: a story claimed
-  later doesn't take ground back, a send-back does (YGG-69). The rail's
+  + open as it stands, floored, so a new claim lowers it (YGG-69). The rail's
   right end draws "VOYAGE 0xE · 24 / 26 · 92%", "VOYAGE 0xE · 0%" for a
   fresh rally with no stories yet, and in berth the last rally
   (`rally.last`, the newest closed one) at "VOYAGE 0xD · 100%": closing

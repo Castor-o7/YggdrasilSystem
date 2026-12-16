@@ -172,7 +172,7 @@ func _opened_at() -> float:
 
 ## The voyage counter at t, as the helper counts it (YGG-65, YGG-69): fresh
 ## (no stories) for its first 6 s, then a story claimed every 6 s up to 6
-## and one verified every 9 s after a 10 s start; the percentage only rises.
+## and one verified every 9 s after a 10 s start; the percentage as it stands.
 ## Outside the voyage scenarios, a rally well under way.
 func _voyage_at(t: float) -> Dictionary:
 	if not scenario in ["voyage", "voyage_day"]:
@@ -180,13 +180,8 @@ func _voyage_at(t: float) -> Dictionary:
 	var since := t - _opened_at()
 	var claimed := clampi(int(since / 6.0), 0, 6)
 	var done := clampi(int((since - 10.0) / 9.0), 0, claimed)
-	var high := 0                  # nothing is sent back here: the best so far
-	for s in range(0, int(since) + 1):
-		var c := clampi(int(s / 6.0), 0, 6)
-		if c > 0:
-			high = maxi(high, (100 * clampi(int((s - 10.0) / 9.0), 0, c)) / c)
 	return {"done": done, "open": claimed - done, "total": claimed,
-		"pct": high, "since_seq": HEAD0, "complete": true}
+		"pct": (100 * done) / claimed if claimed > 0 else 0, "since_seq": HEAD0, "complete": true}
 
 
 ## Whether a team runs a job at t.

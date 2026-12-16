@@ -10,7 +10,8 @@ extends Node
 ##     "VOYAGE <n> · done / total", the same counts, and no ROADMAP.
 ##  0. First, on the synthetic voyage (YGG-69): closed (berth: the last
 ##     rally at 100%), reopened fresh ("· 0%"), open ("done / total ·
-##     pct%", only rising), and closed again at 100%.
+##     pct%", the pct floor(100·done/total) as it stands), and closed
+##     again at 100%.
 ## Windowed it keeps a still of the rail's right end for each, in
 ## screenshots/voyage/. With no rally open, or the service unreachable, the
 ## live part says so and passes: there's nothing to count.
@@ -99,16 +100,21 @@ func _cases() -> void:
 	await _frames(4)
 	_check(ledger._voyage() == "VOYAGE %s · 0%%" % ours, "reopened, fresh: 0%%, no n/0 (%s)" % ledger._voyage())
 	await _still("fresh")
-	var last := -1
-	var rising := true
+	var honest := true
+	var samples := 0
 	for k in range(12, 80, 3):
 		src.seek(float(k))
 		await _frames(2)
 		var text: String = ledger._voyage()
-		var pct := int(text.get_slice("·", 2).strip_edges().trim_suffix("%")) if text.count("·") == 2 else -1
-		rising = rising and pct >= last and pct >= 0
-		last = pct
-	_check(rising and last > 0, "open: done / total · pct%%, only rising (ends %d%%)" % last)
+		if text.count("·") != 2:
+			continue
+		var frac := text.get_slice("·", 1).strip_edges()
+		var done := int(frac.get_slice("/", 0))
+		var total := int(frac.get_slice("/", 1))
+		var pct := int(text.get_slice("·", 2).strip_edges().trim_suffix("%"))
+		honest = honest and total > 0 and pct == (100 * done) / total
+		samples += 1
+	_check(honest and samples > 5, "open: the pct is floor(100·done/total) as it stands (%d readings)" % samples)
 	src.seek(50.0)
 	await _frames(4)
 	var open: String = ledger._voyage()
@@ -153,7 +159,7 @@ func _dump() -> Dictionary:
 static func _class(state: String) -> String:
 	if state == "verified":
 		return "done"
-	if state in ["claimed", "submitted", "sent_back"]:
+	if state in ["claimed", "submitted", "in_review", "sent_back"]:   # the service says in_review for submitted
 		return "open"
 	return "neither"
 
