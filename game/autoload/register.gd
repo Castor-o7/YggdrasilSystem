@@ -101,8 +101,22 @@ func fault(owner: String) -> int:
 func line(item: Dictionary) -> String:
 	if item.is_empty():
 		return ""
-	var t := Time.get_datetime_dict_from_unix_time(int(item["since"]) + _utc_offset())
-	return ("%s · %s · since %02d:%02d" % [item["what"], item["why"], t["hour"], t["minute"]]).to_upper()
+	return ("%s · %s · since %s" % [item["what"], item["why"], since_words(float(item["since"]))]).to_upper()
+
+
+const MONTHS := ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"]
+
+## SINCE as the band says it: HH:MM today, else the date first, DEC 15 13:31
+## (YGG-50: an item from yesterday must not read as today's). `now` is for
+## probes; 0 means the clock.
+static func since_words(since: float, now := 0.0) -> String:
+	var off := _utc_offset()
+	var t := Time.get_datetime_dict_from_unix_time(int(since) + off)
+	var n := Time.get_datetime_dict_from_unix_time(int(now if now > 0.0 else Time.get_unix_time_from_system()) + off)
+	var hm := "%02d:%02d" % [t["hour"], t["minute"]]
+	if t["year"] == n["year"] and t["month"] == n["month"] and t["day"] == n["day"]:
+		return hm
+	return "%s %d %s" % [MONTHS[int(t["month"]) - 1], t["day"], hm]
 
 
 func _process(dt: float) -> void:

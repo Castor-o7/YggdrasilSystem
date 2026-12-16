@@ -56,6 +56,13 @@ func _ready() -> void:
 	item_at = float(Rally.state["inbox"]["items"][0]["at_ms"]) / 1000.0
 	_check(absf(float(Register._items.get("rally:operator", {}).get("since", 0.0)) - item_at) < 0.01 and Time.get_unix_time_from_system() - item_at > 4.0,
 		"caution: a restart's fresh register keeps the item's time")
+	# An item from yesterday says its date (YGG-50): DEC 15 13:31, not 13:31.
+	var today := Time.get_unix_time_from_system()
+	_check(Register.since_words(today, today).length() == 5, "SINCE today: HH:MM (%s)" % Register.since_words(today, today))
+	var old := Register.since_words(today - 26.0 * 3600.0, today)
+	_check(old.length() > 5 and old.substr(0, 3) in Register.MONTHS, "SINCE yesterday: the date first (%s)" % old)
+	_check(Register.line({"what": "operator needed", "why": "1 urgent in the inbox", "since": today - 26.0 * 3600.0}).ends_with("SINCE " + old),
+		"the band's line carries it: %s" % Register.line({"what": "operator needed", "why": "1 urgent", "since": today - 26.0 * 3600.0}))
 	_check(Register.level() == Register.CAUTION and w.fault == Register.CAUTION, "caution: the watchman is the instrument at fault")
 	await _shot("caution")
 	src.seek(60.0)
