@@ -94,6 +94,9 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
   `rally open-rally` already exists.
 - **The first live voyage:** Josh picks a real destination and watches it from open to berth.
 
+**Where it lives (Josh, 12-16):** rally mode stays inside YggdrasilSystem, off by default (R or
+`--rally`); the plain cockpit must look and behave as before. NERViewer changes only for shared palette keys.
+
 ### Not in YGG
 - `marshal-shim roster --watch` (push instead of a 30 s spawn) belongs on Marshal's roadmap. *(01)*
 
