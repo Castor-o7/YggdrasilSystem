@@ -484,9 +484,31 @@ movements' own swing between runs (two points) is larger than rally
 mode's cost, and the means fall the wrong way round: no difference can
 be read there. The yggrally helper, a process of its own and not in
 these numbers, used under one clock tick in 60 s, its children
-included (below 0.02%). The bridge's journey (M5, YGG-11/14/15/20) is
-not yet on main and is not in these numbers; it is to be benched again
-when it lands.
+included (below 0.02%).
+
+With the journey (M5, YGG-11/14/15/20/27) on main, benched again
+2026-12-16 at 1339bb3 (YGG-37), same machine, method and rounds, the
+load average logged before each run (0.6 to 1.3). yggapps got no
+answer from KWin that afternoon, so the tree had no apps in any run
+(apps=0, against 4 in the table above): the columns compare with each
+other, not with that table. `--rally-scripted voyage` is new: the
+synthetic rally whose events fly the ship through the bridge.
+
+| | out of rally mode | rally mode, synthetic calm | rally mode, synthetic voyage | rally mode, live |
+|---|---|---|---|---|
+| at rest | 5.8, 5.2, 5.2 (mean 5.4%) | 7.8, 7.1, 7.2 (mean 7.4%) | 12.8, 13.7, 13.7 (mean 13.4%) | 7.5% (one run) |
+| Voyage flying | 5.2, 6.2, 5.1 (mean 5.5%) | 7.3, 7.9, 7.1 (mean 7.4%) | | 7.5% (one run) |
+
+Plain and calm agree with the first bench: rally mode at rest is a
+point and a half or two of a core, with the queue and the bridge
+added. The voyage scenario is the cost of the journey: it held 58 fps
+for the whole 30 s in every round, as gate, debris, squall and the
+warp's sweep each `Pace.stir(0.5)` every frame they run, and the
+scenario's events keep one movement or another going: twice the frame
+rate, a little under twice calm's cost. A live rally only pays that
+while its events keep the ship moving.
+Voyage flying out of rally mode came in three points under the first
+bench, with nothing in the tree; that difference is not rally mode's.
 
 ## The workspace helper
 
