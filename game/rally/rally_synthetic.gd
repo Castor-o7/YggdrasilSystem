@@ -48,7 +48,19 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day", "no_reader"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day", "no_reader", "effort"]
+## The effort scenario (YGG-66): calm's teams, each with the helper's
+## `effort`: [active_frac, CPU in cores, minutes since its last activity].
+## deft-pelican works hard, steely-ridge steadily, balmy-earwig busily
+## with little CPU, and vibrant-gull holds its claim stuck: no tool for
+## 24 minutes. A fifth team, idle-ibis, holds nothing and does nothing.
+const EFFORT := {
+	"deft-pelican": [1.0, 1.7, 0.0],
+	"steely-ridge": [0.4, 0.35, 0.2],
+	"vibrant-gull": [0.0, 0.02, 24.0],
+	"balmy-earwig": [0.8, 0.15, 0.1],
+	"idle-ibis": [0.0, 0.0, 40.0],
+}
 const NO_READER := "no roster reader: marshal-roster isn't installed; rally roster has no roster command; marshal-shim roster has no roster command"
 const DAY_OPEN_AT := 5.0
 const DAY_IDLE_AT := 35.0
@@ -400,13 +412,25 @@ func _teams_at(t: float) -> Array:
 			team["story"] = e[1]
 			team["part"] = e[2]
 			team["claim_since_ms"] = _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-60.0 * e[3])
+		if scenario == "effort":
+			var ef: Array = EFFORT[e[0]]
+			team["effort"] = {"active_frac": ef[0], "cpu": ef[1], "last_activity_ms": _ms(t - 60.0 * ef[2]),
+				"cpu_at_ms": _ms(t)}
+			if ef[2] * 60.0 >= 300.0 and ef[1] < 0.2:
+				team["effort"]["stuck_since_ms"] = team["effort"]["last_activity_ms"]
+			team["running"] = ef[0] > 0.0
 		var idle: bool = quiet or (scenario == "voyage_day" and not runs)
 		if _marshal_up(t):
 			team["session"] = {"count": e[5], "working": 0 if idle else e[5],
 				"wake": "waiting" if idle else "channel", "activity": "idle" if idle else "working",
 				"names": [name]}
 		out.append(team)
-	if t < PARKS_AT and not scenario in ["voyage", "voyage_day"]:
+	if scenario == "effort":
+		out.append({"name": "idle-ibis", "resting": false, "first_record_ms": _ms(-OPENED_AGO),
+			"last_record_ms": _ms(-40.0 * 60), "running": false,
+			"effort": {"active_frac": 0.0, "cpu": 0.0, "last_activity_ms": _ms(t - 2400.0), "cpu_at_ms": _ms(t)},
+			"session": {"count": 1, "working": 0, "wake": "waiting", "activity": "idle", "names": ["idle-ibis"]}})
+	if t < PARKS_AT and not scenario in ["voyage", "voyage_day", "effort"]:
 		out.append({"name": "sleek-moth", "story": "", "resting": true, "first_record_ms": _ms(-OPENED_AGO),
 			"last_record_ms": _ms(-20.0 * 60), "session": {"count": 1, "working": 0, "wake": "waiting", "activity": "idle"}})
 	return out

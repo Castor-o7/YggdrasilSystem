@@ -78,6 +78,17 @@ class Team extends "res://autoload/workspace.gd".App:
 	## (YGG-46): the claim's owner may have ended. False while the roster
 	## can't be read: the tree doesn't guess.
 	var sessionless := false
+	## How hard it works (YGG-66; the helper's `effort`, Leg 1): the share
+	## of the last 5 min's roster reads in which it was seen working
+	## (active_frac, 0..1), its newest activity (unix s), and its
+	## process-tree CPU in cores. has_effort once a line carries it;
+	## cpu_stale while the CPU read is missing (the last value holds).
+	var has_effort := false
+	var active_frac := 0.0
+	var last_activity := 0.0
+	var effort_cpu := 0.0
+	var cpu_stale := false
+	var stuck_since := 0.0    # the helper's stuck rule (YGG-71): when it went quiet, unix s; 0 not stuck
 
 
 var apps: Dictionary[String, Team] = {}
@@ -437,6 +448,16 @@ func _ingest_teams(list: Array) -> void:
 		team.launched = team.claim_since if team.claim_since > 0.0 else float(raw.get("first_record_ms", 0)) / 1000.0
 		team.hidden = team.resting
 		# Without a roster read (Marshal down) the session facts hold.
+		# Without a roster read the effort holds, as the session facts do.
+		var effort = raw.get("effort")
+		if effort is Dictionary:
+			team.has_effort = true
+			team.active_frac = clampf(float(effort.get("active_frac", 0.0)), 0.0, 1.0)
+			team.last_activity = float(effort.get("last_activity_ms", 0)) / 1000.0
+			team.cpu_stale = not effort.has("cpu")
+			team.stuck_since = float(effort.get("stuck_since_ms", 0)) / 1000.0
+			if effort.has("cpu"):
+				team.effort_cpu = maxf(0.0, float(effort["cpu"]))
 		var session = raw.get("session")
 		team.sessionless = session is Dictionary and int(session.get("count", 0)) == 0 \
 				and not team.story.is_empty() and up("marshal")
