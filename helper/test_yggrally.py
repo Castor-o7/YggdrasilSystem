@@ -159,6 +159,33 @@ class Fixture(unittest.TestCase):
 
 
 class StateTests(Fixture):
+	def test_voyage_counts_the_open_rallys_own_stories(self):
+		recs = [record(s, c, "t", story=st) for s, c, st in [
+			(10, "claim", "YGG-1"), (11, "submit", "YGG-1"),          # before the open: not this voyage
+			(12, "claim", "YGG-9"),
+			(20, "open_rally", ""),
+			(21, "new_story", "YGG-2"), (22, "claim", "YGG-2"), (23, "submit", "YGG-2"), (24, "verify", "YGG-2"),
+			(25, "merge", "YGG-2"), (26, "evidence_check", "YGG-2"),     # done stays done
+			(27, "verify", "YGG-1"),                                     # submitted before, verified now: done
+			(28, "claim", "YGG-3"), (29, "submit", "YGG-3"), (30, "send_back", "YGG-3"),   # open
+			(31, "new_story", "YGG-4"),                                  # only reserved: neither
+			(32, "claim", "YGG-5"), (33, "release", "YGG-5"),            # released: neither
+			(34, "claim", "YGG-6"),                                      # open
+			(35, "submit", "YGG-0"), (36, "claim", "RAL-7"),             # roadmap, another project: no
+			(37, "evidence_check", "YGG-9")]]                            # no lifecycle since: no
+		r = routes(recs)
+		r["/v1/rallies"]["open"]["seq"] = 20
+		f = self.feed(FakeService(r), self.roster_cmd({"read_at": NOW, "sessions": []}))
+		v = f.state(True)["rally"]["voyage"]
+		self.assertEqual(v, {"done": 2, "open": 2, "total": 4, "since_seq": 20, "complete": True})
+		recs.append(record(38, "verify", "t", story="YGG-6"))
+		v = f.state(False)["rally"]["voyage"]
+		self.assertEqual((v["done"], v["open"], v["total"]), (3, 1, 4), "read on from where it stopped")
+		r["/v1/rallies"]["open"]["seq"] = 36
+		v = f.state(False)["rally"]["voyage"]
+		self.assertEqual(v["total"], 1, "a new rally starts its own count")
+
+
 	def test_urgent_items_for_the_card(self):
 		r = routes()
 		r["/v1/inbox"] = {"open": 3, "urgent": 1, "items": [
@@ -185,7 +212,8 @@ class StateTests(Fixture):
 		self.assertEqual(d["kind"], "state")
 		self.assertTrue(d["service"]["up"])
 		self.assertEqual(d["service"]["commit"], "07cd2233050e")
-		self.assertEqual(d["rally"], {"open": True, "name": "0xC", "projects": ["YGG"], "opened_at_ms": NOW - 3600000})
+		self.assertEqual({k: v for k, v in d["rally"].items() if k != "voyage"},
+			{"open": True, "name": "0xC", "projects": ["YGG"], "opened_at_ms": NOW - 3600000})
 		self.assertEqual(d["ledger"], {"head": 100})
 		self.assertEqual(d["roadmaps"], [{"prefix": "YGG", "done": 1, "total": 2}], "YGG-0 isn't counted; other prefixes aren't")
 		self.assertEqual(d["waiting"]["count"], 1, "only the rally's projects")

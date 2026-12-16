@@ -311,6 +311,8 @@ func state_at(t: float) -> Dictionary:
 		var open := _rally_open(t)
 		d["rally"] = {"open": open, "name": NAME, "projects": ["DSM"],
 			"opened_at_ms": _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-OPENED_AGO)}
+		if open:
+			d["rally"]["voyage"] = {"done": 14, "open": 3, "total": 17, "since_seq": HEAD0, "complete": true}
 		d["ledger"] = {"head": _head(t)}
 		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]
 		d["waiting"] = {"count": 2, "rows": [

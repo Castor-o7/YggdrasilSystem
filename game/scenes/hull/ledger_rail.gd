@@ -22,6 +22,7 @@ extends Node2D
 signal redrawn
 
 const WATCHMAN := preload("res://scenes/blocks/watchman.gd")
+const CLOCK := preload("res://scenes/blocks/clock.gd")
 
 const PITCH := 14.0
 const MARGIN := 40.0        # ticks stop this far from each edge
@@ -76,7 +77,7 @@ func _process(_dt: float) -> void:
 
 func _on_changed() -> void:
 	_ghost = Rally.failing("service")
-	var sig := "%s|%d|%s|%s|%d" % [active(), head(), _ghost, Rally.state.get("roadmaps", []), _seen.size()]
+	var sig := "%s|%d|%s|%s|%d" % [active(), head(), _ghost, Rally.state.get("rally", {}).get("voyage"), _seen.size()]
 	if sig != _sig:
 		_sig = sig
 		queue_redraw()
@@ -173,7 +174,7 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 	draw_string(font, Vector2(left, base), head_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Palette.dim(light, 0.6 if service else 0.4))
 	left += font.get_string_size(head_text, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x + 24.0
 	var right := frame_size.x - MARGIN
-	var pct := _roadmap()
+	var pct := _voyage()
 	if pct != "":
 		var w := font.get_string_size(pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 		draw_string(font, Vector2(right - w, base), pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Palette.dim(light, 0.6))
@@ -193,18 +194,20 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 	draw_string(font, Vector2(left, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.dim(light, 0.45))
 
 
-func _roadmap() -> String:
-	var maps: Array = Rally.state.get("roadmaps", [])
-	if maps.is_empty():
+## The open rally's own stories (YGG-65): "VOYAGE 0xD · 24 / 26", verified
+## of those claimed or recorded since its open-rally record, as the helper
+## counts them from the ledger. Nothing with no rally open. The lifetime
+## roadmap count is the dashboard's, not the hull's.
+func _voyage() -> String:
+	var r: Dictionary = Rally.state.get("rally", {})
+	var v = r.get("voyage")
+	if not r.get("open", false) or not v is Dictionary:
 		return ""
-	var done := 0
-	var total := 0
-	for m in maps:
-		done += int(m.get("done", 0))
-		total += int(m.get("total", 0))
-	if total <= 0:
-		return ""
-	return "ROADMAP %d / %d · %d%%" % [done, total, roundi(100.0 * done / total)]
+	var text := "VOYAGE %s · %d / %d" % [CLOCK.rally_number(str(r.get("name", ""))),
+		int(v.get("done", 0)), int(v.get("total", 0))]
+	if not v.get("complete", true):
+		text += " …"
+	return text
 
 
 static func _hhmm(at_ms: float) -> String:

@@ -716,7 +716,8 @@ text.
 
     {"kind":"state", "interval":30,
      "service":{"up":true, "commit", "read_at_ms"} | {"up":false, "reason", "since_ms"},
-     "rally":{"open", "name", "projects", "opened_at_ms"},        # only with the service up,
+     "rally":{"open", "name", "projects", "opened_at_ms",         # only with the service up,
+              "voyage"?:{"done", "open", "total", "since_seq", "complete"}},
      "ledger":{"head"},                                            # as are the rest of
      "roadmaps":[{"prefix", "done", "total", "cleared"}],          # these, to "teams"
      "waiting":{"count", "rows":[{"story", "part"?, "team", "age_ms", "read_commit"?}]},
@@ -797,7 +798,20 @@ token only once the certificate matches. It never touches the viewer's
 - `rally stalls` every 60 s, after the state line so that it never
   delays one.
 - Roadmap progress (verified over all stories of each prefix, `-0`
-  aside) every 5 min.
+  aside) every 5 min. It's the dashboard's lifetime count: the hull
+  doesn't draw it.
+- The voyage (YGG-65), every state read: the open rally's own stories,
+  replayed from the ledger from its open-rally record (`seq` in
+  /v1/rallies) on, read on from where the last read stopped. A story of
+  the rally's projects (`-0` aside) with a lifecycle record since then
+  counts by its latest: done once verified, open while claimed,
+  submitted or sent back; one only reserved, or released, isn't counted
+  (a merge or an evidence check moves nothing). The rail's right end
+  draws it as "VOYAGE 0xD · 24 / 26" (done / done + open), with "…"
+  while the replay hasn't reached the head. `yggrally --voyage` prints
+  the tally with the service's own state of each story beside it;
+  tools/voyage_probe checks one by the other on the real ledger and
+  then the rail's text.
 
 Upstream `marshal-shim` 0.60 has no `roster`, and Rally reads Marshal
 itself (RAL-199) without printing it. Until one of them prints a roster,

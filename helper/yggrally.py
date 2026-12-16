@@ -72,6 +72,12 @@ READ_TIMEOUT = 15.0        # each connect or read step, as Rally's client
 REQUEST_DEADLINE = 30.0    # a whole request
 MAX_REPLY = 16 * 1024 * 1024
 EXPORT_PAGES = 5           # pages of 200 records read in one probe at most
+VOYAGE_PAGES = 20          # pages of the open rally's records read in one state read at most
+# A story's state in the open rally, by its latest lifecycle record (YGG-65).
+# A merge or an evidence check leaves it where it was.
+VOYAGE_STATE = {"new_story": "ready", "ready": "ready", "claim": "claimed", "submit": "submitted",
+	"amend": "submitted", "send_back": "sent_back", "verify": "verified", "release": "released"}
+VOYAGE_OPEN = ("claimed", "submitted", "sent_back")
 SEED_RECORDS = 600         # records read at start, for each team's last record
 SEED_TICKER = 5            # of those, the newest ticker records sent at start (YGG-49)
 LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
@@ -239,6 +245,7 @@ class Feed:
 		self.marshal = {"up": False, "reason": "not read yet"}
 		self.stalls = None
 		self.roadmaps = None
+		self.voyage = None         # the open rally's tally: {"seq", "after", "stories"} (YGG-65)
 		self.service_down_since = None
 		self.marshal_down_since = None
 		self.projects = []         # the open rally's, as last read
@@ -448,6 +455,66 @@ class Feed:
 			out.append({"prefix": prefix, "done": done, "total": total})
 		return out
 
+	def read_voyage(self, open_rally, projects):
+		"""The open rally's own stories (YGG-65), counted from the ledger from
+		its open-rally record on: each story with a lifecycle record since,
+		in the rally's projects, by its latest. Done is verified; open is
+		claimed, submitted or sent back; a story only reserved, or released,
+		is neither. Read on from where the last read stopped."""
+		seq = int(open_rally.get("seq", 0) or 0)
+		if seq <= 0:
+			return None
+		if self.voyage is None or self.voyage["seq"] != seq:
+			self.voyage = {"seq": seq, "after": seq, "stories": {}}
+		v = self.voyage
+		head = v["after"]
+		for _ in range(VOYAGE_PAGES):
+			page = self.service.get("/v1/export?after=%d" % v["after"])
+			for row in page.get("records", []):
+				v["after"] = int(row["seq"])
+				try:
+					body = json.loads(row["record"]).get("body") or {}
+				except (ValueError, KeyError, TypeError, AttributeError):
+					continue
+				state = VOYAGE_STATE.get(str(body.get("change", "")))
+				story = str(body.get("story", ""))
+				if state and story:
+					v["stories"][story] = state
+			head = int(page["head"]["seq"])
+			if v["after"] >= head or not page.get("records"):
+				break
+		ours = {k: st for k, st in v["stories"].items()
+			if any(k.startswith(p + "-") for p in projects) and not k.endswith("-0")}
+		done = sum(1 for st in ours.values() if st == "verified")
+		still = sum(1 for st in ours.values() if st in VOYAGE_OPEN)
+		return {"done": done, "open": still, "total": done + still, "since_seq": seq,
+			"complete": v["after"] >= head}
+
+	def voyage_check(self):
+		"""--voyage: the open rally's tally with each story's state beside the
+		service's own (/v1/stories), so a probe can check one by the other."""
+		open_rally = self.service.get("/v1/rallies").get("open") or None
+		if not open_rally:
+			return {"kind": "voyage", "open": False}
+		projects = list(open_rally.get("projects", []))
+		v = self.read_voyage(open_rally, projects)
+		ours = {k: st for k, st in self.voyage["stories"].items()
+			if any(k.startswith(p + "-") for p in projects) and not k.endswith("-0")}
+		service = {}
+		for prefix in projects:
+			after = prefix + "-"
+			for _ in range(20):
+				page = self.service.get("/v1/stories?after=%s" % q(after))
+				stories = page.get("stories") or {}
+				for k in ours:
+					if k in stories:
+						service[k] = str(stories[k].get("state", ""))
+				if not page.get("next"):
+					break
+				after = page["next"]
+		return {"kind": "voyage", "open": True, "name": open_rally.get("name", ""), "voyage": v,
+			"stories": {k: {"helper": st, "service": service.get(k, "")} for k, st in sorted(ours.items())}}
+
 	def tick_side_sources(self, due):
 		"""Roster and stalls on their own clocks; each fails alone."""
 		if due.get("roster"):
@@ -487,6 +554,7 @@ class Feed:
 			need = int(inbox.get("urgent", 0)) > 0
 			if due_roadmaps or self.roadmaps is None:
 				self.roadmaps = self.read_roadmaps(projects)
+			voyage = self.read_voyage(open_rally, projects) if open_rally else None
 			self.service_down_since = None
 			line["service"] = {"up": True, "read_at_ms": now_ms()}
 			if whoami.get("commit"):
@@ -495,6 +563,8 @@ class Feed:
 			if open_rally:
 				line["rally"].update({"name": open_rally.get("name", ""), "projects": projects,
 					"opened_at_ms": int(open_rally.get("at_ms", 0))})
+				if voyage is not None:
+					line["rally"]["voyage"] = voyage
 			line["ledger"] = {"head": self.head}
 			line["roadmaps"] = self.roadmaps
 			line["waiting"] = self._waiting(waiting, projects)
@@ -707,6 +777,8 @@ def parse_args(argv):
 		a = argv[i]
 		if a == "--once":
 			opts["once"] = True
+		elif a == "--voyage":
+			opts["voyage"] = True
 		elif a in ("--interval", "--probe", "--roster-every", "--stalls-every", "--roadmaps-every") and i + 1 < len(argv):
 			opts[a[2:].replace("-", "_")] = float(argv[i + 1])
 			i += 1
@@ -727,6 +799,9 @@ def main(argv):
 	opts = parse_args(argv)
 	feed = Feed(opts)
 	parent = os.getppid()
+	if opts.get("voyage"):
+		emit(feed.voyage_check())
+		return 0
 	if opts["once"]:
 		feed.tick_side_sources({"roster": True})
 		emit(feed.state(True))

@@ -34,7 +34,7 @@ func _ready() -> void:
 			merges.append(seq)
 	_check(landing > 0 and landing == merges.max(), "calm: the newest landing is the latest merge (%d)" % landing)
 	_check(ledger.x_of(ledger.head()) == ledger.frame_size.x - ledger.MARGIN, "calm: the head sits at the right end")
-	_check(ledger._roadmap() == "ROADMAP 14 / 22 · 64%", "calm: the roadmap reads %s" % ledger._roadmap())
+	_check(ledger._voyage() == "VOYAGE %s · 14 / 17" % ledger.CLOCK.rally_number(src.NAME), "calm: the voyage reads %s" % ledger._voyage())
 	await _shot(dir, "calm", headless, hull)
 
 	# One run of its own: a new scenario starts its ledger over.
