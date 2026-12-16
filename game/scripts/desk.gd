@@ -552,19 +552,31 @@ static func _konsole_profile_path() -> String:
 ## undo a script's changes when it is unloaded). The scripts are written
 ## to user:// so an exported cockpit carries them.
 const BORDERS_PLUGIN := "yggdrasil_zen_borders"
-const BORDERS_JS := '// Yggdrasil System, zen: Konsole windows lose their frame.
-function konsole(w) {
-	return w.normalWindow && (w.desktopFileName == "org.kde.konsole" || w.resourceClass == "org.kde.konsole" || w.resourceClass == "konsole");
+## The windows zen takes the frame off (YGG-55): every Konsole, and the
+## rally viewer's own window (`rally view --window`, RAL-208): by its X11
+## class from RAL-211 on, "local.rally.view" (no desktop file name), and
+## for builds before that by class "rally" with the title Rally. KWin gives
+## WM_CLASS's class part as resourceClass ("Rally", "Local.rally.view") and
+## its instance as resourceName ("rally"), so both are read, lowercased. A
+## title can come after the window does: the match is tried again when it
+## changes.
+const VIEWER_CLASS := "local.rally.view"
+const FRAMED_JS := 'function framed(w) {
+	if (!w.normalWindow) return false;
+	if (w.desktopFileName == "org.kde.konsole" || w.resourceClass == "org.kde.konsole" || w.resourceClass == "konsole") return true;
+	var cls = String(w.resourceClass).toLowerCase(), inst = String(w.resourceName).toLowerCase();
+	if (cls == "%s" || inst == "%s" || w.desktopFileName == "%s") return true;
+	return (cls == "rally" || inst == "rally") && String(w.caption).indexOf("Rally") == 0;
 }
-function bare(w) { if (konsole(w)) w.noBorder = true; }
-workspace.windowList().forEach(bare);
-workspace.windowAdded.connect(bare);
+' % [VIEWER_CLASS, VIEWER_CLASS, VIEWER_CLASS]
+const BORDERS_JS := '// Yggdrasil System, zen: Konsole and rally viewer windows lose their frame.
+' + FRAMED_JS + 'function bare(w) { if (framed(w)) w.noBorder = true; }
+function watch(w) { bare(w); w.captionChanged.connect(function () { bare(w); }); }
+workspace.windowList().forEach(watch);
+workspace.windowAdded.connect(watch);
 '
-const CLOTHE_JS := '// Yggdrasil System, zen over: Konsole windows get their frame back.
-function konsole(w) {
-	return w.normalWindow && (w.desktopFileName == "org.kde.konsole" || w.resourceClass == "org.kde.konsole" || w.resourceClass == "konsole");
-}
-workspace.windowList().forEach(function (w) { if (konsole(w)) w.noBorder = false; });
+const CLOTHE_JS := '// Yggdrasil System, zen over: Konsole and rally viewer windows get their frame back.
+' + FRAMED_JS + 'workspace.windowList().forEach(function (w) { if (framed(w)) w.noBorder = false; });
 callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "%s");
 '
 
