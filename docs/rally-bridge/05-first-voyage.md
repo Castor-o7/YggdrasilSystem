@@ -20,15 +20,15 @@ the old one until it's quit and started again (Q, then step 3).
 
 In the watchman's TUI, Josh says where we're going and what the work is:
 "Open a rally to <destination>, on <projects>." The destination is the
-rally's name. Its first word is the rally's number on the chrono, so it
-can start with one, as `0xD Hearth` does.
+rally's name, shaped `0xD Hearth: what for`. Its first word is the rally's
+number on the chrono; the plate shows the rest, split at the colon.
 
 ## 2. The watchman opens the rally
 
 Only one rally is open at a time. The watchman closes 0xC first, once YGG's
 roadmap is done: `rally close-rally --note "YGG's roadmap done"`.
 
-    rally open-rally --name "0xD Hearth" --project YGG --project RAL \
+    rally open-rally --name "0xD Hearth: what for" --project YGG --project RAL \
       --team <nickname> --team <nickname>
 
 The watchman writes or chooses each project's roadmap (`<PREFIX>-0`) and
@@ -48,7 +48,7 @@ chrono says RALLY · NO LINK and the tree stays bare.
 | Moment | On screen |
 |---|---|
 | Linking | Chrono: RALLY · LINKING, then `RALLY 0xD · T+00:00`. |
-| Depart | From a berth the ship departs, then the gate, which names the destination (YGG-34). |
+| Depart | From a berth (the morning after a close) the ship departs under the destination's plate, then the gate. Under way, the gate alone carries the plate (YGG-34, YGG-35). |
 | Started late | Started mid-rally, the cockpit skips the gate: a cruise leg, already under way. |
 | Cruise | The tree grows a branch per team. The pace is the crew: a quarter throttle for each team running a job, full at four (YGG-31). |
 | Landings | A merge is a warp, at most one every 10 minutes; the rest fold into it. |
@@ -67,6 +67,16 @@ rally opens.
 
     dist/linux/YggdrasilSystem.x86_64 -- --rally-scripted voyage_day --rest-after=15
 
-plays the same day in 110 s: the gate at 5 s, four teams run until 35 s,
-the rest from 50 s, one team wakes it at 75 s, the arrival at 110 s. Stills of each step: `screenshots/first-voyage/`
-(pending YGG-31, YGG-32 and YGG-35).
+plays the same day in 110 s. `tools/voyage_shots.tscn` plays it with the
+same flags and keeps these stills (first-voyage/, log in log.txt), taken
+on main at 0c66c9e plus this story:
+
+| t | Still |
+|---|---|
+| 8 s | [The gate, with the plate](first-voyage/008-gate.png) |
+| 30 s | [Cruise, four teams at work](first-voyage/030-cruise-four-teams.png) |
+| 54 s | [Rest: every team idle 15 s](first-voyage/054-idle-rest.png) |
+| 85 s | [Cruise, one team woke it](first-voyage/085-cruise-one-team.png) |
+| 113 s | [Arrival: the rally closed, teams parked](first-voyage/113-arrival.png) |
+| 150 s | [Moored](first-voyage/150-idle-moored.png) |
+| 163 s | [Next morning: the departure, with the plate](first-voyage/163-departure.png) |

@@ -268,6 +268,15 @@ func _play_between(t0: float, t1: float) -> void:
 		line.emit({"t": _epoch + t1, "kind": "events", "events": events})
 
 
+## The ledger's head at t: the newest record written, so a quiet stretch
+## or a closed rally doesn't move it (YGG-36's dry run caught it climbing).
+func _head(t: float) -> int:
+	for k in range(int(floor(t / RECORD_EVERY)), 0, -1):
+		if not _live_teams(k * RECORD_EVERY).is_empty():
+			return HEAD0 + k
+	return HEAD0
+
+
 ## The whole state at t, as one "state" line.
 func state_at(t: float) -> Dictionary:
 	var d := {"t": _epoch + t, "kind": "state", "interval": INTERVAL}
@@ -276,7 +285,7 @@ func state_at(t: float) -> Dictionary:
 		var open := _rally_open(t)
 		d["rally"] = {"open": open, "name": NAME, "projects": ["DSM"],
 			"opened_at_ms": _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-OPENED_AGO)}
-		d["ledger"] = {"head": HEAD0 + int(floor(t / RECORD_EVERY))}
+		d["ledger"] = {"head": _head(t)}
 		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]
 		d["waiting"] = {"count": 2, "rows": [
 			{"story": "DSM-125", "part": 1, "team": "deft-pelican", "age_ms": int((4.0 * 60 + t) * 1000), "read_commit": "c60f5ef"},

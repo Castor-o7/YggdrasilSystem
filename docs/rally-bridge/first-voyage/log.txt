@@ -1,0 +1,23 @@
+   0.1 s  idle  crew 0
+   2.0 s  cruise  crew 0
+   3.2 s  still 003-idle.png  crew 0  rest false
+   5.0 s  gate  crew 0
+   5.1 s  still 005-cruise.png  crew 0  rest false
+   8.1 s  still 008-gate.png  crew 4  rest false
+  30.0 s  still 030-cruise-four-teams.png  crew 4  rest false
+  31.1 s  cruise  crew 4
+  34.1 s  still 034-cruise.png  crew 4  rest false
+  51.1 s  idle (rest)  crew 0
+  54.1 s  still 054-idle-rest.png  crew 0  rest true
+  76.1 s  cruise  crew 1
+  79.1 s  still 079-cruise.png  crew 1  rest false
+  85.0 s  still 085-cruise-one-team.png  crew 1  rest false
+ 110.1 s  arrival  crew 0
+ 113.1 s  still 113-arrival.png  crew 0  rest false
+ 147.2 s  idle (moored)  crew 0
+ 150.2 s  still 150-idle-moored.png  crew 0  rest false
+ 155.0 s  the next morning: voyage_day again
+ 160.1 s  departure  crew 0
+ 163.1 s  still 163-departure.png  crew 4  rest false
+ 180.2 s  gate  crew 4
+ 183.2 s  still 183-gate.png  crew 4  rest false

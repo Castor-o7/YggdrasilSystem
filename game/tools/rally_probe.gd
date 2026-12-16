@@ -245,8 +245,10 @@ func _voyage_day() -> void:
 		"voyage_day: the last activity is when they stopped, 35 s (%.1f)" % (Rally.last_activity() - src._epoch))
 	_check(_alive_names().size() == 4 and Rally.apps["deft-pelican"].visible == 0 and Rally.apps["deft-pelican"].activity == "idle",
 		"voyage_day: idle teams stay on the tree, their sessions idle")
+	var head := int(Rally.state["ledger"]["head"])
 	_run_to(src, 74.0)
 	_check(_records.size() == seen and Rally.running_count() == 0, "voyage_day: no records and no jobs while all idle")
+	_check(int(Rally.state["ledger"]["head"]) == head, "voyage_day: the ledger's head holds while nothing is written")
 	_run_to(src, 80.0)
 	var pel: Rally.Team = Rally.apps["deft-pelican"]
 	_check(Rally.running_count() == 1 and pel.running and _crews == [4, 0, 1],
