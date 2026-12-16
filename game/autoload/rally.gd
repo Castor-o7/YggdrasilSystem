@@ -68,6 +68,7 @@ class Team extends "res://autoload/workspace.gd".App:
 	var wake := ""            # Marshal's wake: waiting, channel, busy, none
 	var activity := ""        # the session's declared activity
 	var held := false         # alive when the feed was lost: the frozen tree keeps it (YGG-30)
+	var missing := 0          # reads in a row the open rally's teams left it out (YGG-68)
 	## The team this one restarts, as the ledger confirms it (RAL-110), or
 	## "". The successor is a Team of its own: the tree maps it onto its
 	## predecessor's branch, which withers in the same read.
@@ -392,6 +393,7 @@ func _ingest_state(d: Dictionary) -> void:
 
 func _ingest_teams(list: Array) -> void:
 	var present := {}
+	var succeeded := {}
 	var newest := ""
 	var newest_at := 0.0
 	var window_s := float(state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
@@ -404,6 +406,8 @@ func _ingest_teams(list: Array) -> void:
 			continue
 		present[id] = true
 		var team: Team = apps.get(id)
+		if team != null:
+			team.missing = 0
 		if team == null:
 			team = Team.new()
 			team.id = id
@@ -428,6 +432,8 @@ func _ingest_teams(list: Array) -> void:
 		team.resting = bool(raw.get("resting", false))
 		team.stall = str(raw.get("stall", ""))
 		team.succeeds = str(raw.get("succeeds", ""))
+		if not team.succeeds.is_empty():
+			succeeded[team.succeeds] = true
 		team.launched = team.claim_since if team.claim_since > 0.0 else float(raw.get("first_record_ms", 0)) / 1000.0
 		team.hidden = team.resting
 		# Without a roster read (Marshal down) the session facts hold.
@@ -453,6 +459,12 @@ func _ingest_teams(list: Array) -> void:
 		var team: Team = apps[id]
 		team.active = id == newest
 		if team.alive and not present.has(id):
+			# One read without it is a blip (YGG-68): an open rally's team
+			# withers only once GRACE_READS reads in a row have left it out.
+			team.missing += 1
+			# A team another succeeds is gone at once: no blip, a restart.
+			if team.missing < GRACE_READS and _rally_open() and not succeeded.has(id):
+				continue
 			team.alive = false
 			team.gone = clock
 			team.active = false
@@ -481,6 +493,16 @@ func _ingest_records(list: Array) -> void:
 		_got["ledger"] = clock
 	records_added.emit(fresh)
 	changed.emit()
+
+
+## Reads in a row a team must be missing from an open rally before it
+## withers (YGG-68): one roster or helper blip never flickers the tree.
+const GRACE_READS := 2
+
+
+func _rally_open() -> bool:
+	var r = state.get("rally", {})
+	return not (r is Dictionary and r.has("open") and not bool(r["open"]))
 
 
 ## Nothing reads the teams: every live one withers, at one time for the

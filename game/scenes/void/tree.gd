@@ -38,7 +38,16 @@ const TWIG_LEN := 46.0
 const TWIG_FAN := deg_to_rad(84.0)
 const TWIG_ROLL := deg_to_rad(35.0)  # the twig fan tilts this far out of the branch's plane
 const MAX_TWIGS := 8
-const GROW := 1.8                # seconds for a branch to grow in
+## Transitions (YGG-68), on multiples of Palette's 10 s breath, eased:
+## a branch grows over GROW, then its bud, twigs and caption fade in over
+## FADE; leaving, they fade first, then the stem draws back into the trunk.
+## A state change (the second line, the bud, hiding, a plate) cross-fades
+## over FADE. Slots glide on a critically damped spring (GLIDE, rad/s):
+## settled in about 2 s, never past the mark.
+const GROW := 2.5                # a quarter breath
+const FADE := 1.25               # an eighth
+const GLIDE := 3.3
+const TURN := 1.2                # rad/s at most: a branch crossing the crown swings round, unhurried
 const WITHER := 6.0              # seconds for a branch to fade after quit
 const GHOST := 0.22              # how much of a withered branch remains
 ## Rally mode, the feed lost (YGG-30): the last known tree holds, still, at
@@ -49,7 +58,6 @@ const FROZEN := 0.45
 const FROZEN_BREATH := 0.5
 const MAX_GHOSTS := 5            # withered branches kept, the latest to quit; the rest fade out
 const GHOST_STAY := 120.0        # seconds an app must have been open to leave a ghost
-const TURN := 1.2                # radians per second a branch swings to its slot
 const LABEL_SIZE := 10
 const ROOT_NAME := "MARSHAL"     # the root's name in rally mode; the OS node has none
 
@@ -87,6 +95,11 @@ var _cores: Node2D              # the OS core and the frontmost bud's core; cons
 ## _caption_ops as it draws; this node draws them.
 var _captions: Node2D
 var _caption_ops: Array = []
+## The captions' places as _place_labels last gave them, [yielded, nudged,
+## flipped, plated] (YGG-68): worked out only once the tree has settled, so
+## no plate flickers mid-glide; each branch's caption eases to its place.
+var _placed: Array = [{}, {}, {}, {}]
+var _place_due := true
 var _signature: Array = []      # what the crown was last drawn from
 var _geom_key: Array = []       # what the boughs' geometry was last built from
 const TIP_STEP := 0.3           # px a tip must move before the crown is redrawn
@@ -116,6 +129,31 @@ class Branch:
 	var twigs: Array[float] = []   # growth per twig
 	var twig_names: Array[String] = []  # rally mode: the session on each twig, "" for one unnamed
 	var origin := ""               # the id it first grew for; its slot follows this
+	# YGG-68: the glide's velocities, and the fades.
+	var az_v := 0.0
+	var el_v := 0.0
+	var reach_v := 0.0
+	var reach_target := 0.0
+	var show := 0.0                # bud, twigs and caption, in after the stem
+	var bud_k := 0.0               # the bud, cross-faded on and off
+	var dim_k := 0.0               # hidden, cross-faded
+	var plate_k := 0.0             # its caption's plate, cross-faded
+	var sub_now := ""              # the second line, and the one it replaces
+	var sub_old := ""
+	var sub_mix := 1.0             # 0 the old line, 1 the new
+	var caution := false           # the second line in caution (no session), now and before
+	var caution_old := false
+	var cap_k := 0.0               # the caption, faded out to change sides or give way
+	var flip_shown := false        # the side it stands on now
+	var nudge := Vector2.ZERO      # its nudge, eased
+
+	## Moving: on its way to its slot or its reach, or still growing or
+	## drawing back. The captions wait for all of it.
+	func gliding() -> bool:
+		return az_v != 0.0 or el_v != 0.0 or reach_v != 0.0 \
+			or az != az_target or el != el_target \
+			or (reach_target > 0.0 and reach != reach_target) \
+			or (growth > 0.0 and growth < 1.0)
 
 
 func _ready() -> void:
@@ -217,10 +255,11 @@ func _sync(dt: float) -> void:
 			b.el = el
 			b.sap = _slot_key(app.id)   # out of step with its neighbours
 			b.origin = app.id
+			b.reach = _length(app)
 			_branches[app.id] = b
 		b.az_target = az
 		b.el_target = el
-		b.reach = _length(app)
+		b.reach_target = _length(app)
 	var kept := _kept_ghosts()
 	# A ghost left on a slot a live app now holds steps to the far side of
 	# the trunk: the same place across the crown, the other depth. Slots
@@ -239,8 +278,8 @@ func _sync(dt: float) -> void:
 		var b: Branch = _branches[id]
 		var app = source.apps.get(id)
 		var alive_now: bool = app != null and app.alive
-		b.az = _approach_angle(b.az, b.az_target, TURN * dt)
-		b.el = move_toward(b.el, b.el_target, TURN * dt)
+		_glide(b, dt)
+		_fade(b, id, app, alive_now, dt)
 		var want_heat := _heat_of(app) if alive_now else 0.0
 		b.heat = lerpf(b.heat, want_heat, 1.0 - exp(-dt / HEAT_TAU))
 		# The bead advances by its speed each frame, so a change of pace
@@ -249,6 +288,8 @@ func _sync(dt: float) -> void:
 		if alive_now:
 			b.life = minf(1.0, b.life + dt / (WITHER * 0.5))
 			b.growth = minf(1.0, b.growth + dt / GROW)
+			if b.growth >= 1.0:
+				b.show = minf(1.0, b.show + dt / FADE)
 			if _rally and not app.session_names.is_empty():
 				_grow_named_twigs(b, app, dt)
 				continue
@@ -264,11 +305,18 @@ func _sync(dt: float) -> void:
 			b.life = maxf(GHOST if kept.has(id) else 0.0, b.life - dt / WITHER)
 			for k in b.twigs.size():
 				b.twigs[k] = maxf(0.0, b.twigs[k] - dt / GROW)
-	# A branch faded to nothing is gone, bough and all; its app grows a new
-	# one if it comes back.
+			# Leaving for good: the caption and bud fade, then the stem
+			# draws back into the trunk. A ghost keeps its stem and name.
+			if not kept.has(id):
+				b.show = maxf(0.0, b.show - dt / FADE)
+				if b.show <= 0.0:
+					b.growth = maxf(0.0, b.growth - dt / GROW)
+	# A branch drawn back to nothing is gone, bough and all; its app grows
+	# a new one if it comes back.
 	for id in _branches.keys():
 		var app = source.apps.get(id)
-		if _branches[id].life > 0.0 or (app != null and app.alive):
+		var gone: Branch = _branches[id]
+		if (gone.growth > 0.0 and gone.life > 0.0) or (app != null and app.alive):
 			continue
 		_branches.erase(id)
 		var bough: Line2D = _boughs.get(id)
@@ -450,6 +498,8 @@ func clear() -> void:
 	_laid.clear()
 	_geom_key = []
 	_signature = []
+	_placed = [{}, {}, {}, {}]
+	_place_due = true
 
 
 ## Draw another source's records. Every branch is forgotten first: ids
@@ -498,9 +548,68 @@ static func _slot_key(id: String) -> float:
 	return float(hash(id) % 100000) / 100000.0
 
 
-static func _approach_angle(a: float, target: float, step: float) -> float:
-	var d := angle_difference(a, target)
-	return a + clampf(d, -step, step)
+## One step of a critically damped spring toward 0 (YGG-68): [x, v] for
+## an offset `x` moving at `v`, after `dt`. Exact for any dt, so a slow
+## frame never overshoots; it eases in and out, and never passes 0. Below
+## `eps` both snap to 0, so a settled tree costs nothing.
+static func _spring(x: float, v: float, dt: float, eps: float, vmax := INF) -> Array:
+	var e := exp(-GLIDE * dt)
+	var t := (v + GLIDE * x) * dt
+	var v2 := (v - GLIDE * t) * e
+	var x2 := (x + t) * e
+	# A long way to go: at most vmax, still toward the mark, never past it.
+	if absf(v2) > vmax:
+		v2 = signf(v2) * vmax
+		x2 = move_toward(x, 0.0, vmax * dt)
+	if absf(x2) < eps and absf(v2) < eps * GLIDE:
+		return [0.0, 0.0]
+	return [x2, v2]
+
+
+## Slots glide: angle, elevation and reach each on the spring.
+func _glide(b: Branch, dt: float) -> void:
+	var s := _spring(angle_difference(b.az_target, b.az), b.az_v, dt, 0.0005, TURN)
+	b.az = b.az_target + s[0]
+	b.az_v = s[1]
+	s = _spring(b.el - b.el_target, b.el_v, dt, 0.0005, TURN)
+	b.el = b.el_target + s[0]
+	b.el_v = s[1]
+	if b.reach_target > 0.0:
+		s = _spring(b.reach - b.reach_target, b.reach_v, dt, 0.05)
+		b.reach = b.reach_target + s[0]
+		b.reach_v = s[1]
+
+
+## State changes cross-fade over FADE (YGG-68): the bud, hiding, the
+## plate, and the second line, old out as new comes in.
+func _fade(b: Branch, id: String, app, alive_now: bool, dt: float) -> void:
+	var step := dt / FADE
+	b.bud_k = move_toward(b.bud_k, 1.0 if alive_now and _bud(app) else 0.0, step)
+	b.dim_k = move_toward(b.dim_k, 1.0 if app != null and _dim(app) else 0.0, step)
+	# The caption's place, as last settled (_placed): it changes sides or
+	# gives way by fading out and back, and a nudge eases. A plate fades.
+	b.plate_k = move_toward(b.plate_k, 1.0 if _placed[3].has(id) else 0.0, step)
+	var flip: bool = _placed[2].has(id)
+	if _placed[0].has(id) or flip != b.flip_shown:
+		b.cap_k = maxf(0.0, b.cap_k - step)
+		if b.cap_k <= 0.0:
+			b.flip_shown = flip
+			b.nudge = _placed[1].get(id, Vector2.ZERO)
+	else:
+		b.cap_k = minf(1.0, b.cap_k + step)
+	var want: Vector2 = _placed[1].get(id, Vector2.ZERO)
+	b.nudge = want if b.nudge.distance_to(want) < 0.25 else b.nudge.lerp(want, 1.0 - exp(-GLIDE * dt))
+	if app == null:
+		return
+	var line := _subline(app)
+	var caution := _sessionless(app)
+	if line != b.sub_now or caution != b.caution:
+		b.sub_old = b.sub_now
+		b.caution_old = b.caution
+		b.sub_now = line
+		b.caution = caution
+		b.sub_mix = 0.0 if b.show > 0.0 else 1.0
+	b.sub_mix = minf(1.0, b.sub_mix + step)
 
 
 ## Branch length grows with how long the app has been open: an hour is
@@ -578,10 +687,22 @@ func _lay_out() -> void:
 		entry[7] = heat
 		bough.set_instance_shader_parameter("heat", heat)
 		bough.set_instance_shader_parameter("life", b.life)
-		bough.set_instance_shader_parameter("active", 1.0 if _bud(app) else 0.0)
-		bough.set_instance_shader_parameter("hidden", 1.0 if _dim(app) else 0.0)
+		bough.set_instance_shader_parameter("active", b.bud_k)
+		bough.set_instance_shader_parameter("hidden", b.dim_k)
 		bough.set_instance_shader_parameter("sap", b.sap)
 	_redraw_crown_if_changed()
+	# Captions are placed on the settled tree: never mid-glide.
+	if _place_due and not _gliding():
+		_place_due = false
+		_placed = _place_labels()
+
+
+## Any branch on its way to its slot.
+func _gliding() -> bool:
+	for id in _branches:
+		if _branches[id].gliding():
+			return true
+	return false
 
 
 func _build_geometry() -> void:
@@ -593,7 +714,7 @@ func _build_geometry() -> void:
 		if app == null or b.growth <= 0.0:
 			bough.visible = false
 			continue
-		var pts3 := _curve(_dir(b.az, b.el), b.reach, b.growth)
+		var pts3 := _curve(_dir(b.az, b.el), b.reach, smoothstep(0.0, 1.0, b.growth) if b.growth < 1.0 else 1.0)
 		var tip3: Vector3 = pts3[-1]
 		var near := clampf(0.5 + 0.5 * tip3.z / BRANCH_MAX, 0.0, 1.0)
 		var k := _scale(tip3)
@@ -628,9 +749,12 @@ func _redraw_crown_if_changed() -> void:
 		var app = entry[2]
 		var pts: PackedVector2Array = entry[4]
 		sig.append([app.id, app.name, (pts[-1] / TIP_STEP).round(), b.growth >= 1.0, b.twigs.duplicate(),
-			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02), _subline(app)])
+			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02), _subline(app),
+			snappedf(b.show, 0.02), snappedf(b.bud_k, 0.02), snappedf(b.dim_k, 0.02), snappedf(b.plate_k, 0.02),
+			snappedf(b.sub_mix, 0.02), snappedf(b.cap_k, 0.02), b.flip_shown, b.nudge.round()])
 	if sig != _signature:
 		_signature = sig
+		_place_due = true
 		_crown.queue_redraw()
 		_cores.queue_redraw()
 		_captions.queue_redraw()
@@ -682,11 +806,6 @@ func _draw_crown() -> void:
 		var w := _font.get_string_size(ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
 		c.draw_string(_font, _os + Vector2(-16.0 - w, 14.0), ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE,
 			Palette.dim(light, minf(1.0, 0.4 * up)))
-	var placed := _place_labels()
-	var yielded: Dictionary = placed[0]
-	var nudged: Dictionary = placed[1]
-	var flipped: Dictionary = placed[2]
-	var plated: Dictionary = placed[3]
 	_quiet.clear()
 	_caption_ops.clear()
 	for entry in _laid:
@@ -696,19 +815,18 @@ func _draw_crown() -> void:
 		var pts: PackedVector2Array = entry[4]
 		var near: float = entry[5]
 		var k: float = entry[6]
-		if b.growth < 1.0:
+		if b.growth < 1.0 or b.show <= 0.0:
 			continue
+		var show := smoothstep(0.0, 1.0, b.show)
 		# The twigs take this frame's heat, life, focus and hiding (all in
 		# the signature), not the geometry's; the alpha is before the breath.
 		var heat: float = entry[7]
 		var col := frame.lerp(light, 0.4 * heat).lerp(gold, 0.5 * heat * heat)
 		var alpha := lerpf(lerpf(0.16, 0.3, lift), 0.5, heat) * b.life
-		var bud := _bud(app)
-		var dim := _dim(app)
-		if dim:
-			alpha *= 0.55
-		if bud:
-			alpha = maxf(alpha, 0.42)
+		var bud := b.bud_k
+		var dim := b.dim_k
+		alpha *= lerpf(1.0, 0.55, dim)
+		alpha = maxf(alpha, 0.42 * bud)
 		alpha = minf(1.0, alpha * lerpf(lerpf(0.5, 0.65, lift), 1.1, near))
 		var tip3: Vector3 = pts3[-1]
 		var tip := pts[-1]
@@ -721,7 +839,8 @@ func _draw_crown() -> void:
 		var fan_axis := (side2 * cos(TWIG_ROLL) + side * sin(TWIG_ROLL)).normalized()
 		var count := b.twigs.size()
 		# Lifted, the front app's fan of windows keeps up with its bough.
-		var fan := 1.0 + 0.3 * lift if bud else 1.0
+		var fan := 1.0 + 0.3 * lift * bud
+		alpha *= show
 		for j in count:
 			var g: float = b.twigs[j]
 			if g <= 0.0:
@@ -733,52 +852,61 @@ func _draw_crown() -> void:
 			c.draw_line(tip, end, Palette.dim(col, minf(1.0, alpha * (0.8 + 0.5 * lift) * fan)), lerpf(FAR_WIDTH, 1.0, near) * hair * fan, true)
 			if g >= 1.0:
 				var ke := _scale(end3)
-				c.draw_circle(end, 2.6 * ke, Palette.dim(light, 0.07 * b.life))
+				c.draw_circle(end, 2.6 * ke, Palette.dim(light, 0.07 * b.life * show))
 				if lift > 0.0:
-					_glow(end, 8.0 * ke, Palette.dim(light, 0.5 * lift * b.life))
-				c.draw_circle(end, 1.0 * ke * (1.0 + 0.2 * lift), Palette.dim(light, (0.55 + 0.3 * lift) * b.life))
+					_glow(end, 8.0 * ke, Palette.dim(light, 0.5 * lift * b.life * show))
+				c.draw_circle(end, 1.0 * ke * (1.0 + 0.2 * lift), Palette.dim(light, (0.55 + 0.3 * lift) * b.life * show))
 		# The tip: a bud, gold and haloed when the app is frontmost (in
 		# rally mode, when the team holds a claim). A stalled claim's halo
 		# is drawn with the cores instead: it keeps its bud, but not its
 		# breath (D3), and the stillness is the tell.
-		if bud and dim:
-			pass
-		elif bud:
-			c.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10))
+		# The bud and the plain tip cross-fade (YGG-68).
+		var lit := bud * (1.0 - dim) * show
+		if lit > 0.0:
+			c.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10 * lit))
 			if lift > 0.0:
-				_glow(tip, (36.0 + 8.0 * lift) * k, Palette.dim(gold, (0.5 + 0.05 * lift) * lift))
-			c.draw_circle(tip, 4.5 * k, Palette.dim(Palette.emit(gold, 0.5), 0.22))
-		else:
+				_glow(tip, (36.0 + 8.0 * lift) * k, Palette.dim(gold, (0.5 + 0.05 * lift) * lift * lit))
+			c.draw_circle(tip, 4.5 * k, Palette.dim(Palette.emit(gold, 0.5), 0.22 * lit))
+		var plain := (1.0 - bud) * show
+		if plain > 0.0:
 			if lift > 0.0:
-				_glow(tip, 11.0 * k, Palette.dim(light, 0.5 * lift * b.life))
-			c.draw_circle(tip, 1.4 * k * (1.0 + 0.2 * lift), Palette.dim(light, 0.6 * b.life))
+				_glow(tip, 11.0 * k, Palette.dim(light, 0.5 * lift * b.life * plain))
+			c.draw_circle(tip, 1.4 * k * (1.0 + 0.2 * lift), Palette.dim(light, 0.6 * b.life * plain))
 		# The name, thin and uppercase, set off the tip on the branch's side;
 		# nearer names are a little larger; lifted, brighter.
-		if yielded.has(app.id):
+		var cap := b.cap_k * show if _rally else show
+		if cap <= 0.0:
 			continue
-		var lab: Dictionary = _label(entry, flipped.has(app.id))
-		if nudged.has(app.id):
-			lab.at += nudged[app.id]
-			lab.sub_at += nudged[app.id]
-			lab.rect.position += nudged[app.id]
+		var lab: Dictionary = _label(entry, b.flip_shown and _rally)
+		if _rally:
+			lab.at += b.nudge
+			lab.sub_at += b.nudge
+			lab.rect.position += b.nudge
 		_quiet.append(lab.rect)
 		# Nowhere clear of the branches (YGG-53): the caption stands on a
 		# dark plate, so a line behind it doesn't run through the words.
-		if plated.has(app.id):
-			_caption_ops.append(["rect", lab.rect.grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * b.life)])
-		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
+		if b.plate_k > 0.0:
+			_caption_ops.append(["rect", lab.rect.grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * b.life * b.plate_k * cap)])
+		var label_alpha := lerpf(0.3, 0.7, bud) * b.life * lerpf(0.6, 1.0, near)
 		# A claim with no session is a warning, never too faint to read
 		# (YGG-48): far or near, it reads alike.
 		if _sessionless(app):
 			label_alpha = maxf(label_alpha, 0.62 * b.life)
 		# A hidden app's name is lifted less: it stays a step below.
-		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
+		label_alpha = minf(1.0, label_alpha * lerpf(up, 1.0 + 0.5 * lift, dim)) * cap
 		_caption_ops.append(["text", lab.at, lab.text, lab.px, Palette.dim(light, label_alpha)])
 		# Rally mode: a second line, smaller and a step below, saying what
-		# the team holds, or why it holds nothing.
-		if not lab.sub.is_empty():
-			var sub_col := Palette.color("caution") if _sessionless(app) else light
-			_caption_ops.append(["text", lab.sub_at, lab.sub, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75)])
+		# the team holds, or why it holds nothing. A new line cross-fades
+		# with the one it replaces (YGG-68).
+		var caution := Palette.color("caution")
+		if not lab.sub.is_empty() and b.sub_mix > 0.0:
+			var sub_col := caution if b.caution else light
+			_caption_ops.append(["text", lab.sub_at, lab.sub, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75 * b.sub_mix)])
+		if not b.sub_old.is_empty() and b.sub_mix < 1.0:
+			var ow := _font.get_string_size(b.sub_old, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px).x
+			var at := Vector2(lab.x if lab.right else lab.x - ow, lab.sub_at.y)
+			var old_col := caution if b.caution_old else light
+			_caption_ops.append(["text", at, b.sub_old, lab.sub_px, Palette.dim(old_col, label_alpha * 0.75 * (1.0 - b.sub_mix))])
 	_captions.queue_redraw()
 
 
@@ -918,7 +1046,8 @@ func _label(entry: Array, flip := false) -> Dictionary:
 	var rect := Rect2(at - Vector2(0.0, px), Vector2(w, px + 3.0))
 	if not sub.is_empty():
 		rect = rect.merge(Rect2(sub_at - Vector2(0.0, sub_px), Vector2(sub_w, sub_px + 3.0)))
-	return {"text": text, "at": at, "px": px, "sub": sub, "sub_at": sub_at, "sub_px": sub_px, "rect": rect}
+	return {"text": text, "at": at, "px": px, "sub": sub, "sub_at": sub_at, "sub_px": sub_px, "rect": rect,
+		"x": x + (b.nudge.x if _rally else 0.0), "right": right}
 
 
 ## Rally mode: names that would sit over another's give way. A ghost yields
@@ -1090,10 +1219,10 @@ static func _bloom_texture() -> Texture2D:
 
 ## A stalled claim's bud halo, as the crown draws a bud's, but still: on
 ## the cores, at the crown's mean breath.
-func _stilled_halo(tip: Vector2, k: float) -> void:
+func _stilled_halo(tip: Vector2, k: float, on := 1.0) -> void:
 	var gold := Palette.color("core")
 	var lift := Palette.lift
-	var still := 0.925
+	var still := 0.925 * on
 	_cores.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10 * still))
 	if lift > 0.0:
 		var r := (36.0 + 8.0 * lift) * k
@@ -1119,11 +1248,12 @@ func _draw_cores() -> void:
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
-		if b.growth < 1.0 or not _bud(app):
+		if b.growth < 1.0 or b.bud_k <= 0.0 or b.show <= 0.0:
 			continue
 		var pts: PackedVector2Array = entry[4]
-		if _dim(app):
-			_stilled_halo(pts[-1], entry[6])
+		var on := b.bud_k * smoothstep(0.0, 1.0, b.show)
+		if b.dim_k > 0.0:
+			_stilled_halo(pts[-1], entry[6], on * b.dim_k)
 		# A held bud (the frozen picture) dims with its branch: last known, not lit.
 		var k := b.life if _held(app) else 1.0
-		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95 * k))
+		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95 * k * on))

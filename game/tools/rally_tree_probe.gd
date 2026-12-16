@@ -297,7 +297,9 @@ func _ready() -> void:
 	var teams: Array = JSON.parse_string(LIVE_TEAMS)
 	for t in teams:
 		t["claim_since_ms"] = 1 if t.has("story") else 0
-	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true}, "teams": teams})
+	# Two reads: a team the first leaves out is held through one (YGG-68).
+	for i in 2:
+		Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true}, "teams": teams})
 	_settle(tree, 140)
 	tree._lay_out()
 	var res := _captions_clear(tree)
@@ -319,6 +321,8 @@ func _ready() -> void:
 		tree._lay_out()
 		near_res = _captions_own(tree)
 		_check("crowded ends: still nearest its own, at most a step (%s)" % [near_res[1]], near_res[0])
+
+	_transitions(tree)
 
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
@@ -444,3 +448,107 @@ func _check(what: String, ok: bool) -> void:
 	if not ok:
 		_failed += 1
 	print("  %s %s" % ["ok  " if ok else "FAIL", what])
+
+
+## YGG-68: the tree changes smoothly. Branches grow, then show; leave by
+## fading, then drawing back; glide to new slots; cross-fade their states;
+## and a roster blip doesn't remove one.
+func _transitions(tree: Node2D) -> void:
+	Rally.stop()
+	Rally.apps.clear()
+	tree.set_source(Workspace, false)
+	Rally.use_synthetic("calm")
+	tree.set_source(Rally, true)
+	var mk := func(names: Array) -> Dictionary:
+		var teams := []
+		for n in names:
+			teams.append({"name": n, "story": "YGG-1", "claim_since_ms": 1, "running": false,
+				"session": {"count": 1, "working": 1, "names": [n]}})
+		return {"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true}, "teams": teams}
+	for i in 2:
+		Rally.ingest(mk.call(["ash-owl", "birch-elk", "cedar-fox"]))
+	for i in 120:
+		tree._sync(0.1)
+		tree._lay_out()
+	_check("settled: nothing glides, the captions are placed", not tree._gliding() and not tree._place_due)
+	var sig: Array = tree._signature.duplicate(true)
+	tree._sync(0.1)
+	tree._lay_out()
+	_check("at rest the crown isn't redrawn", tree._signature == sig and not tree._place_due)
+
+	# A blip: one read leaves cedar-fox out. It holds; a second withers it.
+	Rally.ingest(mk.call(["ash-owl", "birch-elk"]))
+	_check("one read without a team holds it", Rally.apps["cedar-fox"].alive)
+	Rally.ingest(mk.call(["ash-owl", "birch-elk", "cedar-fox"]))
+	Rally.ingest(mk.call(["ash-owl", "birch-elk"]))
+	_check("and the count starts again once it's back", Rally.apps["cedar-fox"].alive)
+
+	# Arriving: dell-gnu grows, then its bud and caption fade in; the
+	# others glide to their new slots, easing, never past them.
+	var placed_before: Array = tree._placed.duplicate(true)
+	var ash = tree._branches["ash-owl"]
+	var az0: float = ash.az
+	Rally.ingest(mk.call(["ash-owl", "birch-elk", "cedar-fox", "dell-gnu"]))
+	var dell = null
+	var steps := []
+	var shown_while_growing := false
+	var placed_mid_glide := false
+	for i in 40:
+		tree._sync(1.0 / 30.0)
+		tree._lay_out()
+		dell = tree._branches.get("dell-gnu")
+		if dell != null and dell.growth < 1.0 and dell.show > 0.0:
+			shown_while_growing = true
+		if tree._gliding() and tree._placed != placed_before:
+			placed_mid_glide = true
+		steps.append(ash.az)
+	var target: float = ash.az_target
+	var moves := []
+	for i in range(1, steps.size()):
+		moves.append(absf(angle_difference(steps[i - 1], steps[i])))
+	var past := false
+	for a in steps:
+		if signf(angle_difference(a, target)) != signf(angle_difference(az0, target)) and absf(angle_difference(a, target)) > 0.001:
+			past = true
+	_check("a re-fan glides: no frame jumps (max %.4f rad)" % [moves.max()], moves.max() < 0.05 and absf(angle_difference(az0, target)) > 0.05)
+	_check("easing in: the first step is the smallest of the first ten", moves[0] < moves.slice(1, 10).max())
+	_check("and never past the slot", not past)
+	_check("the newcomer grows before it shows its bud and caption", dell != null and not shown_while_growing)
+	_check("captions aren't re-placed mid-glide", not placed_mid_glide)
+	_settle(tree, 40)
+	tree._lay_out()
+	_check("then all settles: the newcomer shown, nothing gliding", dell.show == 1.0 and dell.cap_k == 1.0 and not tree._gliding())
+
+	# A state change cross-fades: dell-gnu's claim ends, it goes IDLE.
+	var line: Dictionary = mk.call(["ash-owl", "birch-elk", "cedar-fox", "dell-gnu"])
+	line["teams"][3].erase("story")
+	line["teams"][3]["claim_since_ms"] = 0
+	Rally.ingest(line)
+	tree._sync(0.3)
+	_check("the second line cross-fades, old out as new in (%s → %s, %.2f)" % [dell.sub_old, dell.sub_now, dell.sub_mix],
+		dell.sub_old.begins_with("YGG-1") and dell.sub_now == "IDLE" and dell.sub_mix > 0.0 and dell.sub_mix < 1.0)
+	_check("and the bud fades, not off at once (%.2f)" % [dell.bud_k], dell.bud_k > 0.0 and dell.bud_k < 1.0)
+	_settle(tree, 20)
+	_check("then rests", dell.sub_mix == 1.0 and dell.bud_k == 0.0)
+
+	# Leaving for good (the rally closes): caption and bud fade first,
+	# then the stem draws back into the trunk, then it's gone.
+	var close: Dictionary = mk.call([])
+	close["rally"] = {"open": false}
+	Rally.ingest(close)
+	var b = tree._branches["ash-owl"]
+	var retract_first := false
+	var shrank := false
+	var last_g := 1.0
+	for i in 200:
+		tree._sync(1.0 / 30.0)
+		if not tree._branches.has("ash-owl"):
+			break
+		if b.growth < 1.0 and b.show > 0.0:
+			retract_first = true
+		if b.growth < last_g:
+			shrank = true
+		last_g = b.growth
+	_check("leaving: the caption fades before the stem draws back", not retract_first)
+	_check("the stem draws back into the trunk, then the branch is gone", shrank and not tree._branches.has("ash-owl"))
+	Rally.stop()
