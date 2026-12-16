@@ -28,6 +28,8 @@ extends RallySource
 ##
 ## seek(t) jumps to a moment, sending that moment's state and no events.
 
+## The scripted rally, named as Josh names one: number, destination, what for.
+const NAME := "0xC Yggdrasil: the rally bridge"
 const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
@@ -194,7 +196,7 @@ func _play_between(t0: float, t1: float) -> void:
 			events.append({"kind": "landed", "seq": r["seq"], "story": r["story"], "commit": r["commit"], "team": r["team"]})
 	for e in _script_events():
 		if e[0] > t0 and e[0] <= t1:
-			events.append({"kind": e[1], "seq": HEAD0 + int(floor(e[0] / RECORD_EVERY)), "rally": "0xC"})
+			events.append({"kind": e[1], "seq": HEAD0 + int(floor(e[0] / RECORD_EVERY)), "rally": NAME})
 	# The service is back: the missed records, then one line for the gap.
 	if scenario in ["service_down", "helper_dies"] and FAULT_END > t0 and FAULT_END <= t1 and _missed_from >= 0:
 		if scenario == "helper_dies":
@@ -228,7 +230,7 @@ func state_at(t: float) -> Dictionary:
 	if _service_up(t):
 		d["service"] = {"up": true, "commit": "6640f4b", "read_at_ms": _ms(t)}
 		var open := _rally_open(t)
-		d["rally"] = {"open": open, "name": "0xC", "projects": ["DSM"],
+		d["rally"] = {"open": open, "name": NAME, "projects": ["DSM"],
 			"opened_at_ms": _ms(5.0) if scenario == "voyage" else _ms(-OPENED_AGO)}
 		d["ledger"] = {"head": HEAD0 + int(floor(t / RECORD_EVERY))}
 		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]

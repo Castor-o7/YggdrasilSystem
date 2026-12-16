@@ -45,6 +45,9 @@ var rally_open := false     ## as the events have told it
 var need := false           ## the operator is needed, as the events have told it
 
 var _open := false          # a gate owed (the rally opened)
+## The opened rally's name, as its event gave it: the gate's plate names it
+## (YGG-34, M6).
+var destination := ""
 var _close := false         # an arrival owed (the rally closed)
 var _onset := false         # a squall owed (a need began)
 var _release := false       # a hold to let go of (the need cleared)
@@ -62,6 +65,7 @@ func offer(kind: String, data: Dictionary) -> void:
 		"rally_opened":
 			if rally_open:
 				return
+			destination = str(data.get("rally", ""))
 			rally_open = true
 			_open = true
 			_close = false
@@ -156,7 +160,7 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 	if _open:
 		if moored:
 			return {"gear": DEPART, "why": "the rally opened"}
-		return {"gear": GATE, "why": "the rally opened"}
+		return {"gear": GATE, "why": "the rally opened", "destination": destination}
 	if _release:
 		if holding:
 			return {"release": true, "why": "the operator's need cleared"}

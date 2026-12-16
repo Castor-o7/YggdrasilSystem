@@ -67,6 +67,17 @@ func set_on(want: bool) -> void:
 	set_process(on)
 
 
+## The gate for a rally's opening names it (YGG-34, M6): its plate shows
+## the destination for the length of the sequence. A scripted rally's says
+## SIM.
+func _name_gate(m: Dictionary) -> void:
+	if int(m["gear"]) != _drive.GATE or str(m.get("destination", "")).is_empty():
+		return
+	var gate = get_parent().get_node("Gate")
+	gate.destination = str(m["destination"])
+	gate.sim = Rally.source_name == "scripted"
+
+
 func _on_event(kind: String, data: Dictionary) -> void:
 	_adopted = true
 	queue.offer(kind, data)
@@ -118,3 +129,4 @@ func _process(dt: float) -> void:
 			queue.taken(m, clock)
 	elif _voyage.request(int(m["gear"]), m["why"]):
 		queue.taken(m, clock)
+		_name_gate(m)
