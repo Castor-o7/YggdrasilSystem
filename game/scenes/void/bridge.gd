@@ -15,6 +15,12 @@ extends Node
 ## pilot has the helm (a gear key turns Voyage off) it only listens: the
 ## queue keeps what the rally is. When backtick hands the helm back, the
 ## ship catches up in at most one movement (RallyQueue.catch_up), YGG-20.
+## The crew sets the pace (D6, YGG-31): the drive's throttle is how many
+## teams are running a job (Rally.running_count), not workspace CPU; the
+## only thing the bridge gives the drive directly, and it never shifts it.
+## While Marshal or the service is failing the crew is stale (Rally keeps
+## the last known `running`), and the pace holds where it was: stillness,
+## not a guess. The first good read sets it again.
 ## Rally mode turns Voyage on with it. Every movement is logged with the
 ## rally's reason.
 ##
@@ -33,6 +39,8 @@ var queue := RallyQueue.new()
 var _adopted := false
 ## Whether Voyage had the helm at the last look: off is the pilot's.
 var _helm := true
+## Whether the crew was stale at the last look (_crew_stale).
+var _stale := false
 
 @onready var _voyage: Node = get_parent().get_node("Voyage")
 @onready var _drive: DriveScript = get_parent().get_node("Drive")
@@ -54,15 +62,20 @@ func set_on(want: bool) -> void:
 		Rally.event.connect(_on_event)
 		Rally.backlog.connect(_on_backlog)
 		Rally.changed.connect(_on_changed)
+		Rally.crew_changed.connect(_on_crew)
 		print("bridge: on; the rally is the voyage")
+		_on_crew(Rally.running_count())
 		if not _voyage.on:
 			_voyage.start()
 		_helm = true
+		_stale = false
 		_on_changed()
 	else:
 		Rally.event.disconnect(_on_event)
 		Rally.backlog.disconnect(_on_backlog)
 		Rally.changed.disconnect(_on_changed)
+		Rally.crew_changed.disconnect(_on_crew)
+		_drive.set_crew(-1)
 		print("bridge: off")
 	set_process(on)
 
@@ -76,6 +89,16 @@ func _name_gate(m: Dictionary) -> void:
 	var gate = get_parent().get_node("Gate")
 	gate.destination = str(m["destination"])
 	gate.sim = Rally.source_name == "scripted"
+
+
+## The crew's pace: n teams running a job throttle the cruise. Not on
+## stale data: the pace holds.
+func _on_crew(n: int) -> void:
+	if _crew_stale():
+		print("bridge: crew %d running, but stale; the pace holds" % n)
+		return
+	_drive.set_crew(n)
+	print("bridge: crew %d running; throttle %.2f" % [n, _drive.throttle()])
 
 
 func _on_event(kind: String, data: Dictionary) -> void:
@@ -93,6 +116,14 @@ func _on_backlog(data: Dictionary) -> void:
 ## The first good state says where the rally already stands: a cockpit
 ## started mid-rally is under way, not at the gate.
 func _on_changed() -> void:
+	var stale := _crew_stale()
+	if stale != _stale:
+		_stale = stale
+		if stale:
+			print("bridge: the crew is stale (%s); the pace holds" % ("marshal" if Rally.failing("marshal") else "service"))
+		else:
+			print("bridge: the crew is read again")
+			_on_crew(Rally.running_count())
 	if _adopted or not Rally.up("rally") or not Rally.state.has("rally"):
 		return
 	_adopted = true
@@ -106,6 +137,12 @@ func _on_changed() -> void:
 	if open and _voyage.on and not _voyage.moored() and not _voyage.busy():
 		if _voyage.request(_drive.CRUISE, "the rally is under way"):
 			queue.taken({"gear": _drive.CRUISE}, clock)
+
+
+## Rally keeps a team's last known `running` while Marshal isn't read, and
+## counts held teams through a feed loss: the crew is a guess then.
+func _crew_stale() -> bool:
+	return Rally.failing("marshal") or Rally.failing("service")
 
 
 func _process(dt: float) -> void:

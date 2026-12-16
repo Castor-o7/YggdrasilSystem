@@ -56,6 +56,7 @@ func _ready() -> void:
 	_mid_rally()
 	_old_questions()
 	_helm()
+	_crew_pace()
 	print("bridge_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -187,5 +188,52 @@ func _helm() -> void:
 	var home := _run(null, v, 120, 1465)
 	_check(home.size() == 2 and home[0][1] == "arrival" and v.voyage.moored(), "backtick after the close: the arrival alone, moored (%s)" % [home])
 	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()
+
+
+## A voyage_day line at t with Marshal failing for the last two minutes and
+## every team reported idle: what a stale feed could say (YGG-31).
+func _stale_line(src: SyntheticRallySource, t: float) -> Dictionary:
+	var line: Dictionary = src.state_at(t)
+	line["marshal"] = {"up": false, "reason": "probe: marshal unread",
+		"since_ms": int((Time.get_unix_time_from_system() - 120.0) * 1000.0)}
+	var teams: Array = []
+	for raw in line.get("teams", []):
+		var d: Dictionary = raw.duplicate()
+		d["running"] = false
+		teams.append(d)
+	line["teams"] = teams
+	return line
+
+
+## The crew sets the pace (D6, YGG-31): voyage_day's four teams run from
+## the open to 35 s, one resumes at 75 s. Stale, the pace holds.
+func _crew_pace() -> void:
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	v.bridge.set_on(true)
+	_check(is_equal_approx(v.drive.throttle(), 0.0), "before the open: no crew, throttle 0 (%.2f)" % v.drive.throttle())
+	_run(src, v, 10, 0)
+	_check(is_equal_approx(v.drive.throttle(), 1.0), "four teams running: throttle full (%.2f)" % v.drive.throttle())
+	_run(src, v, 30, 10)
+	_check(is_equal_approx(v.drive.throttle(), 0.0), "all idle at 35 s: throttle 0 (%.2f)" % v.drive.throttle())
+	_run(src, v, 40, 40)
+	_check(is_equal_approx(v.drive.throttle(), 0.25), "one team back at 75 s: a quarter (%.2f)" % v.drive.throttle())
+	# Workspace CPU no longer moves it in rally mode.
+	v.drive._on_workspace()
+	_check(is_equal_approx(v.drive.throttle(), 0.25), "the workspace leaves it alone (%.2f)" % v.drive.throttle())
+	# Marshal failing, the teams reported idle: stale, the pace holds.
+	Rally.ingest(_stale_line(src, 80.0))
+	_check(Rally.running_count() == 0 and is_equal_approx(v.drive.throttle(), 0.25),
+		"stale (marshal failing): the crew reads 0, the pace holds (%.2f)" % v.drive.throttle())
+	# Read again, with deft-pelican done at 100 s: the pace follows.
+	src.seek(101.0)
+	Rally.ingest(src.state_at(101.0))
+	_check(not Rally.failing("marshal") and is_equal_approx(v.drive.throttle(), 0.0),
+		"read again: the pace follows the crew (%.2f)" % v.drive.throttle())
+	v.bridge.set_on(false)
+	_check(v.drive._crew == -1, "rally mode off: the workspace has the throttle again")
 	Rally.stop()
 	v.queue_free()
