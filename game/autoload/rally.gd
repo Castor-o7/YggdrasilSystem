@@ -73,6 +73,10 @@ class Team extends "res://autoload/workspace.gd".App:
 	## predecessor's branch, which withers in the same read.
 	var succeeds := ""
 	var session_names: PackedStringArray = []
+	## Holds a claim, but the roster, read fresh, has no session by its name
+	## (YGG-46): the claim's owner may have ended. False while the roster
+	## can't be read: the tree doesn't guess.
+	var sessionless := false
 
 
 var apps: Dictionary[String, Team] = {}
@@ -402,6 +406,8 @@ func _ingest_teams(list: Array) -> void:
 		team.hidden = team.resting
 		# Without a roster read (Marshal down) the session facts hold.
 		var session = raw.get("session")
+		team.sessionless = session is Dictionary and int(session.get("count", 0)) == 0 \
+				and not team.story.is_empty() and up("marshal")
 		if session is Dictionary:
 			team.windows = int(session.get("count", 0))
 			team.visible = int(session.get("working", 0))

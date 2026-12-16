@@ -455,17 +455,24 @@ func set_source(s: Node, rally := false) -> void:
 ## The gold bud: the frontmost app, or in rally mode a team's open claim.
 func _bud(app) -> bool:
 	if _rally:
-		return _shown_alive(app) and not str(app.story).is_empty()
+		return _shown_alive(app) and not str(app.story).is_empty() and not _sessionless(app)
 	return app.active
 
 
-## Dimmed: a hidden app, or in rally mode a stalled or resting team.
+## Dimmed: a hidden app, or in rally mode a stalled or resting team, or
+## one whose claim has no session on the roster.
 func _dim(app) -> bool:
 	if not _shown_alive(app):
 		return false
 	if _rally:
-		return not str(app.stall).is_empty() or app.resting
+		return not str(app.stall).is_empty() or app.resting or _sessionless(app)
 	return app.hidden
+
+
+## Rally mode: a team holding a claim with no session on a fresh roster
+## (YGG-46). It gets no bud, is dimmed, and says so in caution.
+func _sessionless(app) -> bool:
+	return _rally and app.get("sessionless") == true
 
 
 ## The heat the halo and the sap follow: the app's CPU, or in rally mode
@@ -743,7 +750,8 @@ func _draw_crown() -> void:
 		# Rally mode: a second line, smaller and a step below, saying what
 		# the team holds, or why it holds nothing.
 		if not lab.sub.is_empty():
-			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(light, label_alpha * 0.75))
+			var sub_col := Palette.color("caution") if _sessionless(app) else light
+			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75))
 
 
 ## Where a branch's name goes, and in rally mode its second line: the
@@ -836,7 +844,9 @@ static func _overlaps(rect: Rect2, shown: Array) -> bool:
 
 ## A team's second line, uppercase as its name: the claim and how long it
 ## has held it; or the stall and how long since its last record; resting;
-## parked, and when; running a job with no claim; or idle (YGG-44).
+## parked, and when; running a job with no claim; or idle (YGG-44). A
+## claim with no session on a fresh roster reads NO SESSION · the story; a
+## claim held while resting, RESTING · the story (YGG-46).
 ## Minutes step once a minute (the crown's signature carries the line).
 ## Out of rally mode, or while nothing reads the rally, there is none.
 func _subline(app) -> String:
@@ -846,13 +856,19 @@ func _subline(app) -> String:
 	if not app.alive:
 		var at: float = now - (source.clock - app.gone)
 		return "PARKED %s" % _clock_time(at)
+	var story := str(app.story).to_upper()
+	if not story.is_empty() and app.part > 0:
+		story += " P%d" % app.part
+	if _sessionless(app):
+		return "NO SESSION · %s" % story
 	if not str(app.stall).is_empty():
 		var why := str(app.stall).replace("_", " ").to_upper()
 		return why if app.last_record <= 0.0 else "%s · %s" % [why, _span(now - app.last_record)]
-	if not str(app.story).is_empty():
-		var part := " P%d" % app.part if app.part > 0 else ""
+	if not story.is_empty():
+		if app.resting:
+			return "RESTING · %s" % story
 		var held := " · %s" % _span(now - app.claim_since) if app.claim_since > 0.0 else ""
-		return "%s%s%s" % [str(app.story).to_upper(), part, held]
+		return "%s%s" % [story, held]
 	if app.resting:
 		return "RESTING"
 	return "RUNNING" if app.running else "IDLE"

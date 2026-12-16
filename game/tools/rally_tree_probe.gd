@@ -203,6 +203,29 @@ func _ready() -> void:
 	idle.running = false
 	idle.resting = true
 	_check("a resting team says so", tree._subline(idle) == "RESTING")
+	# YGG-46: a claim with no session on a fresh roster, and a resting claim.
+	var ses := {"count": 0, "working": 0, "names": [], "wake": "", "activity": ""}
+	var line := {"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true},
+		"teams": [{"name": "ended-eel", "story": "RAL-144", "claim_since_ms": 1, "session": ses},
+			{"name": "here-hare", "story": "RAL-9", "part": 2, "claim_since_ms": 1,
+				"session": {"count": 1, "working": 1, "names": ["here-hare"], "wake": "busy", "activity": "busy"}},
+			{"name": "rest-rook", "story": "RAL-200", "claim_since_ms": 1, "resting": true,
+				"session": {"count": 1, "working": 0, "names": ["rest-rook"], "wake": "", "activity": "idle"}},
+			{"name": "free-fox", "session": ses}]}
+	Rally.ingest(line)
+	var ended: Rally.Team = Rally.apps["ended-eel"]
+	_check("a claim with no session on the roster says so", tree._subline(ended) == "NO SESSION · RAL-144")
+	_check("and is dimmed, with no bud", tree._dim(ended) and not tree._bud(ended))
+	_check("a claim with its session keeps the story", tree._subline(Rally.apps["here-hare"]).begins_with("RAL-9 P2 · ")
+		and tree._bud(Rally.apps["here-hare"]) and not tree._dim(Rally.apps["here-hare"]))
+	_check("a resting claim says RESTING and the story", tree._subline(Rally.apps["rest-rook"]) == "RESTING · RAL-200")
+	_check("no claim and no session is only idle", tree._subline(Rally.apps["free-fox"]) == "IDLE")
+	line["marshal"] = {"up": false, "reason": "timed out", "since_ms": 1}
+	for t in line["teams"]:
+		t.erase("session")
+	Rally.ingest(line)
+	_check("with the roster unread, the claim isn't called sessionless", tree._subline(ended).begins_with("RAL-144 · ")
+		and tree._bud(ended))
 	Rally.stop()
 	_check("spans read as minutes, then hours", tree._span(7 * 60) == "7M" and tree._span(125 * 60 + 30) == "2H 05M")
 
