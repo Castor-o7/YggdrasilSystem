@@ -7,6 +7,7 @@ extends Node
 ## Run: godot --headless --path game res://tools/rally_tree_probe.tscn
 
 const TREE := preload("res://scenes/void/tree.gd")
+const ETHER := preload("res://scenes/void/ether.gd")
 const BEAD := 0.08   # bough.gdshader: no sap below this heat
 
 var _failed := 0
@@ -30,10 +31,34 @@ func _ready() -> void:
 	_check("a claim's line names it, its part and how long it's held", tree._subline(apps["deft-pelican"]) == "DSM-125 P1 · 38M")
 	_check("a claim without a part names the story alone", tree._subline(apps["steely-ridge"]).begins_with("DSM-52 · "))
 	_check("a parked team's line says so, and when", tree._subline(apps["sleek-moth"]).begins_with("PARKED "))
+	# Laid over deft-pelican's branch, the ghost's name would sit on its.
+	var ghost_b = tree._branches["sleek-moth"]
+	var live_b = tree._branches["deft-pelican"]
+	var was := [ghost_b.az, ghost_b.el, ghost_b.reach, ghost_b.twigs.duplicate()]
+	ghost_b.twigs = live_b.twigs.duplicate()
+	ghost_b.az = live_b.az
+	ghost_b.el = live_b.el
+	ghost_b.reach = live_b.reach
 	tree._lay_out()
 	var yielded: Dictionary = tree._yielded_labels()
 	_check("a ghost's name gives way to a live one it would sit on", yielded.has("sleek-moth"))
 	_check("no live team's name gives way", _all(["deft-pelican", "steely-ridge", "vibrant-gull", "balmy-earwig"], func(id): return not yielded.has(id)))
+	ghost_b.az = was[0]
+	ghost_b.el = was[1]
+	ghost_b.reach = was[2]
+	ghost_b.twigs = was[3]
+	tree._lay_out()
+	# YGG-48: one rule for every caption, tight beside its branch's end,
+	# never on its own stem; a branch with no twig is no farther from it.
+	_check("every caption sits beside its end, off its stem", _captions_tight(tree))
+	var bare_id := "steely-ridge"
+	tree._branches[bare_id].twigs.clear()
+	tree._lay_out()
+	_check("with no twig, the caption keeps to the tip", _captions_tight(tree))
+	_check("the void keeps quiet under the hull's words", ETHER._hush(Vector2(50, 50), [Rect2(0, 0, 100, 100)]) == 0.0
+		and ETHER._hush(Vector2(400, 50), [Rect2(0, 0, 100, 100)]) == 1.0
+		and ETHER._hush(Vector2(118, 50), [Rect2(0, 0, 100, 100)]) > 0.0
+		and ETHER._hush(Vector2(400, 50), [] as Array[Rect2]) == 1.0)
 
 	# caution, 30 s in: vibrant-gull has dropped its claim and stalled.
 	src = _play(tree, "caution", 30.0)
@@ -256,6 +281,35 @@ func _play(tree: Node2D, scenario: String, t: float) -> SyntheticRallySource:
 		_settle(tree, 10)
 	_settle(tree, 120)
 	return src
+
+
+## Every laid branch's caption: its rect within a short reach of the
+## branch's end (its twigs' tip, or its own), and clear of its own stem.
+func _captions_tight(tree: Node2D) -> bool:
+	var ok := true
+	for entry in tree._laid:
+		var b = entry[1]
+		if b.growth < 1.0:
+			continue
+		var pts: PackedVector2Array = entry[4]
+		var d2: Vector2 = (pts[-1] - pts[-2]).normalized()
+		var reach := 0.0
+		for g in b.twigs:
+			reach = maxf(reach, g)
+		var end: Vector2 = pts[-1] + d2 * TREE.TWIG_LEN * entry[6] * reach
+		var r: Rect2 = tree._label(entry).rect
+		var gap := Vector2(maxf(maxf(r.position.x - end.x, end.x - r.end.x), 0.0),
+			maxf(maxf(r.position.y - end.y, end.y - r.end.y), 0.0)).length()
+		var limit: float = TREE.LABEL_GAP + 2.0 + (TREE.TWIG_LEN * entry[6] * reach if b.twigs.size() > 1 else 0.0)
+		var on_stem := false
+		for i in range(pts.size() - 1):
+			for u in [0.0, 0.5]:
+				if r.has_point(pts[i].lerp(pts[i + 1], u)):
+					on_stem = true
+		if gap > limit or on_stem:
+			print("  caption of %s: %.1f px from its end (limit %.1f), on its stem %s" % [entry[2].id, gap, limit, on_stem])
+			ok = false
+	return ok
 
 
 func _settle(tree: Node2D, n: int) -> void:

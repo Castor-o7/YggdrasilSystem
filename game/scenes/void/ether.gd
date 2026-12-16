@@ -109,6 +109,7 @@ func _draw() -> void:
 	var breathe := 0.85 + 0.15 * Palette.breath()
 	var halo_w := 3.5 + 4.0 * _storm
 	var line_w := 1.0 + 0.8 * _storm
+	var quiet := _quiet_rects()
 	for st in _streams:
 		var pts := PackedVector2Array()
 		var cols := PackedColorArray()
@@ -117,7 +118,7 @@ func _draw() -> void:
 			# Geometric steps in depth, so the points space evenly on screen.
 			var z := Z_FAR * pow(Z_NEAR / Z_FAR, float(i) / POINTS)
 			var p := _at(st, z, vp)
-			var a := _mask(p, c) * _fade(z) * _vis * breathe
+			var a := _mask(p, c) * _fade(z) * _vis * breathe * _hush(p, quiet)
 			var tide := _tide(st, z)
 			var col := cool.lerp(light, 0.45 * tide * (1.0 - 0.5 * _storm)).darkened(0.35 * _storm)
 			pts.append(p)
@@ -133,7 +134,7 @@ func _draw() -> void:
 		var pa := _at(_streams[arc[0]], z, vp)
 		var pb := _at(_streams[arc[1]], z, vp)
 		var life: float = 1.0 - arc[3] / ARC_LIFE
-		var a := 0.55 * life * _storm * _vis * _mask((pa + pb) * 0.5, c) * _fade(z)
+		var a := 0.55 * life * _storm * _vis * _mask((pa + pb) * 0.5, c) * _fade(z) * _hush((pa + pb) * 0.5, quiet)
 		if a <= 0.005:
 			continue
 		var normal := (pb - pa).orthogonal().normalized()
@@ -151,6 +152,29 @@ func _draw() -> void:
 
 static func _fade(z: float) -> float:
 	return smoothstep(Z_FAR, 0.85, z) * smoothstep(Z_NEAR, 0.2, z)
+
+
+## The hull's text stays clear (YGG-48): a current fades out as it nears
+## an instrument or its caption, so no ribbon runs through the words.
+const HUSH_MARGIN := 14.0
+const HUSH_FEATHER := 36.0
+func _quiet_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	var inv := get_global_transform_with_canvas().affine_inverse()
+	for n in get_tree().get_nodes_in_group("hud_quiet"):
+		var r: Rect2 = n.quiet_rect()
+		if r.has_area():
+			out.append((inv * r).grow(HUSH_MARGIN))
+	return out
+
+
+static func _hush(p: Vector2, quiet: Array[Rect2]) -> float:
+	var h := 1.0
+	for r in quiet:
+		var d := Vector2(maxf(maxf(r.position.x - p.x, p.x - r.end.x), 0.0),
+			maxf(maxf(r.position.y - p.y, p.y - r.end.y), 0.0)).length()
+		h = minf(h, smoothstep(0.0, HUSH_FEATHER, d))
+	return h
 
 
 ## The middle stays clear for real windows; the currents live at the rim.

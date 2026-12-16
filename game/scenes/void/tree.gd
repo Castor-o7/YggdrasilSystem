@@ -744,6 +744,10 @@ func _draw_crown() -> void:
 			lab.at += nudged[app.id]
 			lab.sub_at += nudged[app.id]
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
+		# A claim with no session is a warning, never too faint to read
+		# (YGG-48): far or near, it reads alike.
+		if _sessionless(app):
+			label_alpha = maxf(label_alpha, 0.62 * b.life)
 		# A hidden app's name is lifted less: it stays a step below.
 		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
 		c.draw_string(_font, lab.at, lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.px, Palette.dim(light, label_alpha))
@@ -756,28 +760,37 @@ func _draw_crown() -> void:
 
 ## Where a branch's name goes, and in rally mode its second line: the
 ## text, its size and place, and the rect both take.
+##
+## One rule for every branch (YGG-48): the name stands beside the branch's
+## end, on the side it leans (right when upright), a small gap out; the
+## end is the tip of its twigs, or the branch's own tip when it has none,
+## so a team with no session sits as tight to its node as any other. The
+## name sits just above the end's line, the second line just below it, and
+## both align on the side facing the node.
+const LABEL_GAP := 7.0
 func _label(entry: Array) -> Dictionary:
+	var b: Branch = entry[1]
 	var app = entry[2]
 	var pts: PackedVector2Array = entry[4]
 	var k: float = entry[6]
 	var tip := pts[-1]
-	var dir := (pts[-1] - pts[-2]).angle()
+	var d2 := (pts[-1] - pts[-2]).normalized()
 	var text: String = str(app.name).to_upper()
 	var px := clampi(roundi(LABEL_SIZE * k), 8, 12)
 	var w := _font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, px).x
 	var sub := _subline(app)
 	var sub_px := maxi(7, px - 2)
 	var sub_w := _font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_px).x if not sub.is_empty() else 0.0
-	var off := Vector2.from_angle(dir) * (TWIG_LEN * k + 14.0)
-	# Centred over an upright branch, else set off on the branch's side;
-	# the second line aligns with the first.
-	var upright := absf(cos(dir)) < 0.35
-	var right := cos(dir) > 0.0
-	var at := tip + off + Vector2(-w * 0.5 if upright else (0.0 if right else -w), 3.0)
-	# Over an upright branch both lines stand above the tip, clear of it.
-	if upright and not sub.is_empty():
-		at.y -= sub_px + 2.0
-	var sub_at := Vector2(tip.x + off.x + (-sub_w * 0.5 if upright else (0.0 if right else -sub_w)), at.y + px + 2.0)
+	var reach := 0.0
+	for g in b.twigs:
+		reach = maxf(reach, g)
+	var end := tip + d2 * TWIG_LEN * k * reach
+	# A fan of twigs spreads sideways: the name clears its outer twig.
+	var spread := TWIG_LEN * k * reach * sin(TWIG_FAN * 0.5) if b.twigs.size() > 1 else 0.0
+	var right := d2.x >= 0.0
+	var x := end.x + (LABEL_GAP + spread) * (1.0 if right else -1.0)
+	var at := Vector2(x if right else x - w, end.y - 2.0)
+	var sub_at := Vector2(x if right else x - sub_w, end.y + sub_px + 2.0)
 	var rect := Rect2(at - Vector2(0.0, px), Vector2(w, px + 3.0))
 	if not sub.is_empty():
 		rect = rect.merge(Rect2(sub_at - Vector2(0.0, sub_px), Vector2(sub_w, sub_px + 3.0)))

@@ -87,7 +87,22 @@ var _ring_nodes: Array[Node2D] = []   # RINGS in order, then the ticks, then the
 var _inscription_guard := 0.0
 
 
+## The void's scenery fades under what the hull says (YGG-48): each block
+## and the caption lines under it are a quiet rect the ether keeps out of.
+const QUIET_GROUP := "hud_quiet"
+const CAPTION_DEPTH := 58.0   # the lines an instrument draws under its disc
+
+
+## Where the void should keep quiet, in canvas coordinates; empty while the
+## block isn't shown.
+func quiet_rect() -> Rect2:
+	if not is_visible_in_tree() or modulate.a <= 0.01:
+		return Rect2()
+	return get_global_transform_with_canvas() * Rect2(Vector2.ZERO, size + Vector2(0.0, CAPTION_DEPTH))
+
+
 func _ready() -> void:
+	add_to_group(QUIET_GROUP)
 	_inscription = Inscription.new()
 	_build_glyphs()
 	_rings = Node2D.new()
