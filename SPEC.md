@@ -547,6 +547,33 @@ flying out of rally mode, and two points over the plain cockpit, the
 same two points rally mode's crown, queue and bridge cost at calm. The
 rest itself adds nothing that can be read.
 
+Where rally mode's points at rest go (YGG-40), 2026-12-16 at 23793fb:
+rally mode on synthetic calm with the live workspace (4 apps), one part
+switched off at a time (process stopped and hidden), 20 s a run, three
+rounds, load 0.3 to 0.9. Plain 5.3%, rally mode 6.9%, so 1.6 points,
+and the canvas doubles from 3,990 render objects a frame to 8,140.
+
+| switched off | % of one core (mean) | render objects |
+|---|---|---|
+| nothing (rally mode) | 6.9 | 8,141 |
+| the watchman and lamplighter discs | 6.1 (main.gd's process off too, where both read 7.3) | 5,199 |
+| the Rally feed (its process) | 6.5 | 8,143 |
+| the tree back on Workspace | 6.5 | 8,191 |
+| the ledger rail | 6.8 | 6,303 |
+| the band, the bridge or the Register | 6.8 to 7.0 | 8,141 |
+
+The two rally discs are most of it: about 1.2 points and 2,900 render
+objects, each disc some 1,400 to 1,600 (its rings and inscription, as
+every SigilBlock's). Hiding them needs main.gd's process off as well,
+or its stow fade shows them again each frame. The feed and the tree's
+crown are the other half point. The ledger rail holds 1,800 objects but
+no CPU that can be read; drawing its ticks as one multiline per kind
+changed neither number, so its objects are not the ticks, and it was
+left as it is. The band, the bridge and the Register are within noise.
+No cheap fix: the discs cost what the hull's other discs cost, and the
+cheaper ways to draw a ring (a texture, two-point polylines) were
+tried and dropped in September.
+
 ## The workspace helper
 
 `yggapps` prints one JSON line per interval (2 s): `{"t", "interval",
