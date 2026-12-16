@@ -85,6 +85,13 @@ var _t := 0.0
 var _rings: Node2D                 # breathes by modulate; sits under Content
 var _ring_nodes: Array[Node2D] = []   # RINGS in order, then the ticks, then the inner ring
 var _inscription_guard := 0.0
+## How far the content is moved so its core's ink sits on the ring's centre
+## (YGG-59): a line box isn't the ink, and a core wider than its square
+## would otherwise grow to one side.
+var core_offset := Vector2.ZERO
+var _labels: Array = []          # the content's Labels, looked up every LABELS_EVERY
+var _labels_due := 0.0
+const LABELS_EVERY := 2.0
 
 
 ## The void's scenery fades under what the hull says (YGG-48): each block
@@ -126,6 +133,7 @@ func _ready() -> void:
 	_rings.add_child(inner)
 	_ring_nodes.append(inner)
 	resized.connect(_fit_content)
+	content.minimum_size_changed.connect(_fit_content)
 	_fit_content()
 	# The critical mood changes the frame color; the rings are drawn once.
 	Palette.changed.connect(_redraw_rings)
@@ -156,8 +164,55 @@ func _fit_content() -> void:
 	if _rabbits != null:
 		_rabbits.disc = inner_rect()
 	var side := r * 1.5
-	content.position = size * 0.5 - Vector2(side, side) * 0.5
-	content.size = Vector2(side, side)
+	# A core wider or taller than its square grows about the centre, never to one side.
+	var want := Vector2(side, side).max(content.get_combined_minimum_size())
+	content.size = want
+	content.position = size * 0.5 - want * 0.5 + core_offset
+
+
+## The core's ink, in this block's coordinates (YGG-59): the Labels in the
+## content, else what the dial says it drew (its `core_box`). Empty if none.
+func core_ink() -> Rect2:
+	_labels = content.find_children("*", "Label", true, false)
+	var ink := _content_ink()
+	if ink.has_area():
+		return ink
+	for child in get_children():
+		if child is Node2D and "core_box" in child:
+			return child.core_box
+	return Rect2()
+
+
+func _content_ink() -> Rect2:
+	var out := Rect2()
+	var first := true
+	for label in _labels:
+		if not is_instance_valid(label):
+			continue
+		var r := Ink.label_box(label, self)
+		if r.has_area():
+			out = r if first else out.merge(r)
+			first = false
+	return out
+
+
+## Moves the content so its core's ink sits on the ring's centre, within a
+## quarter pixel. Runs each frame while shown, so a new time or line keeps
+## it there; the measurements are cached by text.
+func _centre_core(dt: float) -> void:
+	_labels_due -= dt
+	if _labels_due <= 0.0:
+		_labels_due = LABELS_EVERY
+		_labels = content.find_children("*", "Label", true, false)
+	if _labels.is_empty():
+		return
+	var ink := _content_ink()
+	if not ink.has_area():
+		return
+	var d := size * 0.5 - ink.get_center()
+	if absf(d.x) > 0.25 or absf(d.y) > 0.25:
+		core_offset += d
+		_fit_content()
 
 
 ## While failing, text inside the disc stays above this, measured from the
@@ -210,6 +265,7 @@ func _build_glyphs() -> void:
 
 
 func _process(dt: float) -> void:
+	_centre_core(dt)
 	_t += dt * (1.0 + (WARP_SPIN - 1.0) * warp)
 	# Turn and breathe; nothing is redrawn.
 	for i in RINGS.size():

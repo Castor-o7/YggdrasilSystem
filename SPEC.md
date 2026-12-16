@@ -149,7 +149,17 @@ YggdrasilSystem/
     scenes/hull/             hull.tscn: drawn rail (hairline + ruler ticks)
                              and column slots, dock(); sigil_block.tscn:
                              SigilBlock, a magic circle (no drawn name) with a
-                             Content container in the middle
+                             Content container in the middle. Its core sits on
+                             the ring's centre by ink, not line box (YGG-59):
+                             the content grows about the centre and moves until
+                             its Labels' glyphs are centred (ink.gd); the dials
+                             centre each row the same way and say what they
+                             drew (core_box). tools/core_probe checks it to
+                             1 px, by the model and, windowed, by the pixels.
+                             Known quirk: windowed, a block draws 3-4 px up
+                             and left of its get_global_rect(), rings and core
+                             alike, so nothing should be placed by that rect;
+                             core_probe measures against the drawn rings
     scenes/blocks/           instruments that go inside blocks: clock;
                              watchman.gd, the rally's watchman (YGG-7): the
                              queue on the arcs ring, the stall clock on the

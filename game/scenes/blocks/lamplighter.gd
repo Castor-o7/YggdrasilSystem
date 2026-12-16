@@ -53,6 +53,10 @@ var _was_up: Dictionary = {}      # lamp name -> up, as last drawn
 var _relit: Dictionary = {}       # lamp name -> msec it came back
 
 
+## The ink of the centre's rows as last drawn, in the block's coordinates
+## (YGG-59): what core_probe checks against the ring's centre.
+var core_box := Rect2()
+
 func _ready() -> void:
 	Rally.changed.connect(_on_rally)
 	Palette.changed.connect(queue_redraw)
@@ -149,6 +153,7 @@ func _propose() -> void:
 # --- Drawing --------------------------------------------------------------------
 
 func _draw() -> void:
+	core_box = Rect2()
 	if block == null or not active():
 		return
 	var c := block.size * 0.5
@@ -315,9 +320,14 @@ static func _gb(bytes: float) -> String:
 	return "%.1f" % gb if gb < 10.0 else "%d" % int(round(gb))
 
 
+## Text with its ink centred on `at` (YGG-59), its box added to core_box.
 func _centred(font: Font, text: String, at: Vector2, size: int, col: Color) -> void:
-	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	draw_string(font, at + Vector2(-w * 0.5, size * 0.35), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+	var origin := Ink.centred(font, text, size, at)
+	draw_string(font, origin, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+	var ink := Ink.bounds(font, text, size)
+	if ink.has_area():
+		var r := Rect2(origin + ink.position, ink.size)
+		core_box = r if not core_box.has_area() else core_box.merge(r)
 
 
 static func _fit(font: Font, text: String, width: float, size: int) -> String:
