@@ -184,6 +184,12 @@ YggdrasilSystem/
                              The band is for operator action items and
                              ship-level faults only (Josh, YGG-61): a team's
                              stall row stays on the tree, never the band
+                             Every item can be dismissed (YGG-62): × on the
+                             band or DISMISS on the card hides it until its
+                             level, what, why or urgent seqs change, or it
+                             clears and returns; kept by content in user
+                             data across restarts. A dismissed critical
+                             leaves a faint tick at the band's edge, no text
     scenes/hull/ledger_rail.gd the rail as the ledger while a rally runs
                              (YGG-8): a tick per record, verifies in cool,
                              the newest landing gold, the rally's bracket

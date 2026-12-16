@@ -173,10 +173,21 @@ func action_rect() -> Rect2:
 	return Rect2(r.position.x + PAD, r.end.y - PAD - ACTION_H, 170.0, ACTION_H)
 
 
-## What a click at `p` (canvas) means: "action", "inside" or "outside".
+## DISMISS, beside Open in Rally (or in its place): hides the item on the
+## band until it changes (YGG-62).
+func dismiss_rect() -> Rect2:
+	var r := rect()
+	var a := action_rect()
+	var x := a.end.x + 12.0 if a.has_area() else r.position.x + PAD
+	return Rect2(x, r.end.y - PAD - ACTION_H, 110.0, ACTION_H)
+
+
+## What a click at `p` (canvas) means: "action", "dismiss", "inside" or "outside".
 func hit(p: Vector2) -> String:
 	if action_rect().has_point(p):
 		return "action"
+	if dismiss_rect().has_point(p):
+		return "dismiss"
 	return "inside" if rect().has_point(p) else "outside"
 
 
@@ -387,8 +398,12 @@ func _draw() -> void:
 		draw_rect(a, Palette.dim(gold, 0.12 * _alpha))
 		draw_rect(a, Palette.dim(gold, 0.8 * _alpha), false, 1.0, true)
 		draw_string(_font, Vector2(a.position.x + 12.0, a.position.y + a.size.y * 0.5 + TEXT_SIZE * 0.35), "OPEN IN RALLY", HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(gold, _alpha))
-		if outcome != "":
-			draw_string(_font, Vector2(a.end.x + 14.0, a.position.y + a.size.y * 0.5 + TEXT_SIZE * 0.35), outcome, HORIZONTAL_ALIGNMENT_LEFT, r.end.x - PAD - a.end.x - 14.0, TEXT_SIZE - 1, Palette.dim(light, 0.8 * _alpha))
+	var dr := dismiss_rect()
+	draw_rect(dr, Palette.dim(frame, 0.7 * _alpha), false, 1.0, true)
+	draw_string(_font, Vector2(dr.position.x + 12.0, dr.position.y + dr.size.y * 0.5 + TEXT_SIZE * 0.35), "DISMISS", HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(light, 0.85 * _alpha))
+	if outcome != "":
+		# Its own line above the buttons (_height counts it).
+		draw_string(_font, Vector2(r.position.x + PAD, dr.position.y - 10.0), outcome, HORIZONTAL_ALIGNMENT_LEFT, W - PAD * 2.0, TEXT_SIZE - 1, Palette.dim(gold, 0.85 * _alpha))
 
 
 ## Bracket ticks at the corners, as the key card's.

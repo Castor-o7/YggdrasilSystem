@@ -72,6 +72,58 @@ func _rules() -> void:
 	Register.propose("a", Register.CALM, "a", "fine now")
 	_check(Register.level() == Register.CALM, "proposing calm clears")
 	Register.clear_all()
+	_dismissal()
+
+
+## YGG-62: dismissed until it changes; out of the band, count and level; a
+## dismissed critical marked; kept by content across a restart.
+func _dismissal() -> void:
+	var file := OS.get_temp_dir().path_join("ygg-register-probe-%d.json" % OS.get_process_id())
+	Register.dismissed_file = file
+	Register.persist = true
+	Register.propose("op", Register.CAUTION, "operator needed", "1 urgent in the inbox", "watchman", _ago(60), "4242")
+	Register.propose("disk", Register.CAUTION, "disk 91%", "filling", "lamplighter", _ago(30))
+	_check(Register.shown().get("key") == "op" and Register.waiting() == 1, "dismiss: two cautions, the oldest shown")
+	_check(Register.dismiss("op") and Register.is_dismissed("op"), "dismiss: the operator item dismissed")
+	_check(Register.shown().get("key", "") in ["", "disk"] and Register.waiting() == 0, "dismiss: it leaves the band and the count")
+	_check(Register.fault("watchman") == Register.CALM, "dismiss: its instrument is no longer at fault")
+	Register.propose("op", Register.CAUTION, "operator needed", "1 urgent in the inbox", "watchman", 0.0, "4242")
+	_check(Register.is_dismissed("op"), "dismiss: the same content re-proposed stays hidden")
+	Register.propose("op", Register.CAUTION, "operator needed", "1 urgent in the inbox", "watchman", 0.0, "4243")
+	_check(not Register.is_dismissed("op"), "dismiss: a new urgent seq brings it back")
+	Register.dismiss("op")
+	Register.propose("op", Register.CAUTION, "operator needed", "2 urgent in the inbox", "watchman", 0.0, "4243")
+	_check(not Register.is_dismissed("op"), "dismiss: a changed why brings it back")
+	Register.dismiss("op")
+	Register.dismiss("disk")
+	_check(Register.level() == Register.CALM and not Register.dismissed_critical(), "dismiss: all cautions dismissed reads calm, no mark")
+	Register.propose("svc", Register.CRITICAL, "rally unreachable", "6300 refused", "watchman")
+	Register.dismiss("svc")
+	_check(Register.level() == Register.CALM and Register.dismissed_critical(), "dismiss: a dismissed critical leaves its mark")
+	Register.propose("svc", Register.CAUTION, "rally unreachable", "6300 refused", "watchman")
+	_check(not Register.is_dismissed("svc") and Register.level() == Register.CAUTION, "dismiss: a changed level brings it back")
+	Register.dismiss("svc")
+	# A restart: the items are proposed afresh, the dismissals come from the file.
+	var kept: Dictionary = Register._dismissed.duplicate()
+	Register._dismissed = {}
+	Register.clear_all()
+	Register.persist = true
+	var back := Register._dismissed.keys()
+	back.sort()
+	var want := kept.keys()
+	want.sort()
+	_check(back == want and kept.size() == 3, "persist: dismissals read back from the file (%d)" % kept.size())
+	Register.propose("disk", Register.CAUTION, "disk 91%", "filling", "lamplighter")
+	_check(Register.is_dismissed("disk"), "persist: a restart doesn't re-raise a dismissed item")
+	# Gone and back: a fault that clears forgets it was dismissed.
+	Register.clear("disk")
+	Register.propose("disk", Register.CAUTION, "disk 91%", "filling", "lamplighter")
+	_check(not Register.is_dismissed("disk"), "a cleared item that returns shows again")
+	Register.persist = false
+	Register._dismissed = {}
+	Register.dismissed_file = "user://register_dismissed.json"
+	Register.clear_all()
+	DirAccess.remove_absolute(file)
 
 
 func _check(ok: bool, what: String) -> void:

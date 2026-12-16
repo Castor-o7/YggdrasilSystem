@@ -92,6 +92,16 @@ func _quietest() -> Array:
 	return best
 
 
+## The urgent items' seqs, sorted, as one string; "" without items.
+static func urgent_seqs() -> String:
+	var seqs := []
+	for it in Rally.state.get("inbox", {}).get("items", []):
+		if it is Dictionary:
+			seqs.append(int(it.get("seq", 0)))
+	seqs.sort()
+	return ",".join(seqs.map(func(x): return str(x)))
+
+
 ## Unix seconds of the oldest urgent inbox item the feed carries; 0 if none.
 static func oldest_urgent() -> float:
 	var at := 0.0
@@ -130,8 +140,9 @@ func _propose() -> void:
 				# SINCE is the oldest urgent item's own time when the feed
 				# carries the items (YGG-50): a restart must not make a long
 				# wait look fresh. Without them, the band's first sight of it.
+				# The tag is the urgent seqs: a new one brings a dismissed band back (YGG-62).
 				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent,
-					oldest_urgent()]
+					oldest_urgent(), urgent_seqs()]
 		if Rally.failing("marshal"):
 			if Rally.no_reader():
 				# No reader runs here: we can't see Marshal, not Marshal down (YGG-42).
@@ -143,7 +154,7 @@ func _propose() -> void:
 			Register.clear(key)
 	for key in want:
 		var w: Array = want[key]
-		Register.propose(key, w[0], w[1], w[2], OWNER, w[3] if w.size() > 3 else 0.0)
+		Register.propose(key, w[0], w[1], w[2], OWNER, w[3] if w.size() > 3 else 0.0, w[4] if w.size() > 4 else "")
 	_proposed = want
 
 

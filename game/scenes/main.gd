@@ -187,6 +187,8 @@ func _ready() -> void:
 	add_child(_key_card)
 	_detail_card = DETAIL_CARD.new()
 	add_child(_detail_card)
+	# Dismissals outlive a restart in the cockpit, never in a probe (YGG-62).
+	Register.persist = persist
 	Register.changed.connect(_on_register)
 	_detail_card.finished.connect(_on_viewer)
 	_update_passthrough()
@@ -992,12 +994,30 @@ func _unhandled_input(event: InputEvent) -> void:
 			"action":
 				_viewer_by_key = false
 				_detail_card.act()
+			"dismiss":
+				dismiss(_detail_card.key)
+				set_detail_card(false)
 			"outside":
 				set_detail_card(false)
+		get_viewport().set_input_as_handled()
+	elif band_clickable() and band_close_rect().has_point(event.position):
+		dismiss(str(Register.shown().get("key", "")))
 		get_viewport().set_input_as_handled()
 	elif band_clickable() and band_rect().has_point(event.position):
 		set_detail_card(true)
 		get_viewport().set_input_as_handled()
+
+
+## Hide a band item until it changes (YGG-62).
+func dismiss(key: String) -> void:
+	if Register.dismiss(key):
+		print("band: dismissed %s" % key)
+	_update_passthrough()
+
+
+## The band's dismiss × in canvas coordinates.
+func band_close_rect() -> Rect2:
+	return hull.band.get_global_transform() * hull.band.close_rect()
 
 
 ## The band's rect in canvas coordinates.

@@ -236,6 +236,39 @@ func _ready() -> void:
 	main.desktop = false
 	main._update_passthrough()
 
+	# Dismissal (YGG-62), end to end: the watchman's operator item, tagged by
+	# its urgent seqs, dismissed with the band's ×.
+	src = Rally.use_synthetic("voyage")
+	src.seek(33.0)
+	await _frames(6)
+	_check(Register.shown().get("key", "") == "rally:operator" and Register.shown().get("tag", "") == "4242",
+		"the operator item carries its urgent seqs (%s)" % Register.shown().get("tag", ""))
+	_click(main, main.band_close_rect().get_center())
+	await _frames(4)
+	_check(not card.shown and Register.is_dismissed("rally:operator") and not main.band_clickable(),
+		"the band's × dismisses it, and opens no card")
+	await _frames(12)
+	_check(Register.is_dismissed("rally:operator") and Register.shown().is_empty(), "the watchman's next look leaves it dismissed")
+	Rally.stop()
+	await _frames(4)
+	# DISMISS on the card: open it from the band, then dismiss.
+	Register.propose("lamp:disk", Register.CAUTION, "disk 91%", "filling", "lamplighter")
+	await _frames(4)
+	_click(main, main.band_rect().get_center())
+	await _frames(2)
+	_check(card.shown and card.dismiss_rect().has_area() and not card.action_rect().has_area(), "the card has DISMISS where there's no route")
+	_click(main, card.dismiss_rect().get_center())
+	await _frames(2)
+	_check(not card.shown and Register.is_dismissed("lamp:disk"), "DISMISS on the card dismisses it and closes the card")
+	# A dismissed critical: off the band, the faint mark stands.
+	Register.propose("rally:service", Register.CRITICAL, "rally unreachable", "6300 refused", "watchman")
+	await _frames(4)
+	_click(main, main.band_close_rect().get_center())
+	await _frames(2)
+	_check(Register.shown().is_empty() and Register.dismissed_critical() and Palette.mood == 0.0, "a dismissed critical: off the band, its mark stands")
+	Register.clear_all()
+	Register._dismissed = {}
+
 	# Anything else: what and why, and who keeps it; no route.
 	d = CARD.detail("lamp:disk", {"what": "disk filling", "why": "91% used", "owner": "lamplighter", "since": Time.get_unix_time_from_system() - 600.0})
 	rows = _rows(d)
