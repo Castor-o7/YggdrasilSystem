@@ -825,6 +825,35 @@ static func _crosses(rect: Rect2, segs: Array) -> bool:
 	return false
 
 
+## How far a branch's twigs reach, 0..1 (0 with none).
+static func _reach(b: Branch) -> float:
+	var reach := 0.0
+	for g in b.twigs:
+		reach = maxf(reach, g)
+	return reach
+
+
+## The point a branch's caption stands beside: its twigs' tip, or its own.
+func _label_end(entry: Array) -> Vector2:
+	var pts: PackedVector2Array = entry[4]
+	return pts[-1] + (pts[-1] - pts[-2]).normalized() * TWIG_LEN * float(entry[6]) * _reach(entry[1])
+
+
+## Whether no other branch's end is nearer `rect` than its own (YGG-56):
+## a caption nearer another's end reads as that one's.
+static func _own_nearest(rect: Rect2, id: String, ends: Dictionary) -> bool:
+	var mine := _rect_dist(rect, ends[id])
+	for other in ends:
+		if other != id and _rect_dist(rect, ends[other]) < mine:
+			return false
+	return true
+
+
+static func _rect_dist(r: Rect2, p: Vector2) -> float:
+	return Vector2(maxf(maxf(r.position.x - p.x, p.x - r.end.x), 0.0),
+		maxf(maxf(r.position.y - p.y, p.y - r.end.y), 0.0)).length()
+
+
 ## The captions as last drawn, in the crown's coordinates (YGG-51).
 var _quiet: Array[Rect2] = []
 
@@ -864,10 +893,8 @@ func _label(entry: Array, flip := false) -> Dictionary:
 	var sub := _subline(app)
 	var sub_px := maxi(7, px - 2)
 	var sub_w := _font.get_string_size(sub, HORIZONTAL_ALIGNMENT_LEFT, -1, sub_px).x if not sub.is_empty() else 0.0
-	var reach := 0.0
-	for g in b.twigs:
-		reach = maxf(reach, g)
-	var end := tip + d2 * TWIG_LEN * k * reach
+	var reach := _reach(b)
+	var end := _label_end(entry)
 	# A fan of twigs spreads sideways: the name clears its outer twig.
 	var spread := TWIG_LEN * k * reach * sin(TWIG_FAN * 0.5) if b.twigs.size() > 1 else 0.0
 	var right := (d2.x >= 0.0) != flip
@@ -893,11 +920,13 @@ func _yielded_labels() -> Dictionary:
 ## own height, up to NUDGES steps either way, then the same on the other
 ## side of its end (YGG-53). It takes the first place clear of the names
 ## already placed and of every line of the crown; if none is clear of the
-## lines, the first clear of the names, on a dark plate. A live team's name
+## lines, the first clear of the names, on a dark plate. Every place it
+## takes stays within a step of its end and nearer its own end than any
+## other branch's (YGG-56): a caption carried off reads as another's. A live team's name
 ## is never hidden for want of room, since nothing on screen goes
 ## unexplained. A ghost's name only gives way: it is a memory, and moving
 ## it would put it beside a branch not its own; crossed, it gets a plate.
-const NUDGES := 3
+const NUDGES := 1
 const PLATE_PAD := 3.0
 const PLATE_ALPHA := 0.85
 func _place_labels() -> Array:
@@ -908,6 +937,10 @@ func _place_labels() -> Array:
 	if not _rally:
 		return [out, nudged, flipped, plated]
 	var segs := _crown_segments()
+	var ends := {}
+	for entry in _laid:
+		if entry[1].growth >= 1.0:
+			ends[entry[2].id] = _label_end(entry)
 	var shown: Array = []   # [rank, rect, id], drawn ones
 	var ranked: Array = []
 	for entry in _laid:
@@ -933,7 +966,7 @@ func _place_labels() -> Array:
 			for st in steps:
 				var off := Vector2(0.0, st * base.size.y)
 				var rect := Rect2(base.position + off, base.size)
-				if _overlaps(rect.grow(2.0), shown):
+				if _overlaps(rect.grow(2.0), shown) or not _own_nearest(rect, r[2], ends):
 					continue
 				if _crosses(rect.grow(1.0), segs):
 					if fallback.is_empty():
@@ -948,6 +981,13 @@ func _place_labels() -> Array:
 			_settle_label(r, fallback[0], fallback[1], fallback[2], shown, nudged, flipped)
 			plated[r[2]] = true
 			placed = true
+		# Crowded: at its own place, on a plate, so long as no name is there.
+		if not placed:
+			var home: Rect2 = _label(r[1]).rect
+			if not _overlaps(home.grow(2.0), shown):
+				_settle_label(r, home, Vector2.ZERO, false, shown, nudged, flipped)
+				plated[r[2]] = true
+				placed = true
 		if not placed:
 			out[r[2]] = true
 	return [out, nudged, flipped, plated]

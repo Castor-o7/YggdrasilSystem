@@ -222,7 +222,8 @@ func _ready() -> void:
 	tree._lay_out()
 	var placed: Array = tree._place_labels()
 	_check("two live names on one spot: neither is hidden", not placed[0].has("deft-pelican") and not placed[0].has("steely-ridge"))
-	_check("one of them is nudged clear", placed[1].has("deft-pelican") or placed[1].has("steely-ridge"))
+	_check("one of them is moved clear (nudged or to the other side)", placed[1].has("deft-pelican") or placed[1].has("steely-ridge")
+		or placed[2].has("deft-pelican") or placed[2].has("steely-ridge"))
 
 	# Out of rally mode nothing changes: the bud is the frontmost app.
 	Rally.stop()
@@ -295,6 +296,22 @@ func _ready() -> void:
 	var res := _captions_clear(tree)
 	_check("no caption is crossed by a line of the crown, unless on a plate (%s)" % [res[1]], res[0])
 	_check("some caption moved or stood on a plate to get there", int(res[2]) > 0)
+	# YGG-56: a caption never carried off: within a step of its end, and
+	# nearer its own end than any other branch's.
+	var near_res := _captions_own(tree)
+	_check("every caption is nearest its own end, a step at most from it (%s)" % [near_res[1]], near_res[0])
+	# The 16:48 case: two branches whose ends sit close, crowded; the one
+	# that can't place nearest its own end takes a plate, never a long step.
+	var cb = tree._branches.get("rugged-gull")
+	var so = tree._branches.get("soaring-oasis")
+	if cb != null and so != null:
+		cb.el = so.el - 0.06
+		cb.az = so.az - 0.05
+		cb.reach = so.reach * 0.92
+		_settle(tree, 4)
+		tree._lay_out()
+		near_res = _captions_own(tree)
+		_check("crowded ends: still nearest its own, at most a step (%s)" % [near_res[1]], near_res[0])
 
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
@@ -364,6 +381,27 @@ func _captions_clear(tree: Node2D) -> Array:
 			bad.append(id)
 	var moved: int = placed[1].size() + placed[2].size() + placed[3].size()
 	return [bad.is_empty(), bad, moved]
+
+
+## Every caption as placed: [each nearer its own end than any other's
+## and within one step of it, the ones that aren't].
+func _captions_own(tree: Node2D) -> Array:
+	var placed: Array = tree._place_labels()
+	var ends := {}
+	for entry in tree._laid:
+		if entry[1].growth >= 1.0:
+			ends[entry[2].id] = tree._label_end(entry)
+	var bad := []
+	for entry in tree._laid:
+		var id: String = entry[2].id
+		if entry[1].growth < 1.0 or placed[0].has(id):
+			continue
+		var r: Rect2 = tree._label(entry, placed[2].has(id)).rect
+		var off: Vector2 = placed[1].get(id, Vector2.ZERO)
+		r.position += off
+		if not TREE._own_nearest(r, id, ends) or absf(off.y) > r.size.y * TREE.NUDGES + 0.5:
+			bad.append(id)
+	return [bad.is_empty(), bad]
 
 
 func _settle(tree: Node2D, n: int) -> void:
