@@ -32,27 +32,7 @@ const HALO_REACH := 1.5
 const TINT_ALPHA := 0.35
 const TINT_IN := 1.5           # seconds for the wash to ease from full to the tint
 
-## The destination plate (YGG-34, M6): when a rally opens, the gate names
-## where we're going for the length of its sequence. It is Eva's lettering
-## on a sortie (NERViewer references/, "PROTECT NO. 666 / on MAGI-01
-## ORIGINAL"): a hairline plate, a small tag above, the name in the display
-## face, a sub-line under it. Kept short (Josh's rule): the rally's name is
-## split at its colon, "0xC Yggdrasil: the rally bridge" giving the tag
-## DESTINATION · 0xC, the title YGGDRASIL and the sub-line THE RALLY BRIDGE.
-const PLATE_TITLE := 34
-const PLATE_SMALL := 9
-const PLATE_PAD := Vector2(22.0, 14.0)
-const PLATE_CORNER := 10.0
-const PLATE_MAX := 560.0         # the title shrinks to keep within this
-const PLATE_IN := 1.2            # seconds to letter in at the approach's start
-
 static var _portal_tex: GradientTexture2D
-
-## Set by main when a rally opens in rally mode; cleared when the gate has
-## dissolved, so an ordinary gate under Voyage stays unlabelled.
-var destination := ""
-## A scripted rally's plate says SIM, as the chrono does.
-var sim := false
 
 var _vis := 0.0
 var _phase := ""
@@ -74,30 +54,8 @@ func _process(dt: float) -> void:
 	if _phase != "approach":
 		_tunnel += TUNNEL_SPEED * dt * clampf(d.speed / d.GATE_TRANSIT_SPEED, 0.15, 1.0)
 	visible = _vis > 0.0
-	if not visible and not on:
-		destination = ""
 	if visible:
 		queue_redraw()
-
-
-## A rally's name as the plate shows it: [tag, title, sub]. The number is
-## the name's first word when it starts 0x; the title is what follows, up to
-## a colon; the sub-line is the rest. All upper case, edges trimmed.
-static func plate_lines(name: String) -> Array:
-	var words := name.strip_edges().split(" ", false)
-	var number := ""
-	if not words.is_empty() and words[0].to_lower().begins_with("0x"):
-		number = words[0]
-		words.remove_at(0)
-	var rest := " ".join(words)
-	var title := rest
-	var sub := ""
-	var colon := rest.find(":")
-	if colon >= 0:
-		title = rest.left(colon)
-		sub = rest.substr(colon + 1)
-	var tag := "DESTINATION" if number.is_empty() else "DESTINATION · %s" % number
-	return [tag, title.strip_edges().to_upper(), sub.strip_edges().to_upper()]
 
 
 func _draw() -> void:
@@ -114,60 +72,6 @@ func _draw() -> void:
 			var left := 1.0 - clampf(_phase_t / d.GATE_RETURN, 0.0, 1.0)
 			_draw_tint(TINT_ALPHA * left * _vis)
 			_draw_tunnel(c, _vis * left)
-	if not destination.is_empty():
-		_draw_plate(c, _plate_alpha(d))
-
-
-## In over the approach's first seconds, held through the transit, out with
-## the return.
-func _plate_alpha(d) -> float:
-	match _phase:
-		"approach":
-			return _vis * smoothstep(0.0, PLATE_IN, _phase_t)
-		"transit":
-			return _vis
-		"return":
-			return _vis * (1.0 - clampf(_phase_t / d.GATE_RETURN, 0.0, 1.0))
-	return 0.0
-
-
-func _draw_plate(c: Vector2, a: float) -> void:
-	if a <= 0.001:
-		return
-	var lines := plate_lines(destination)
-	if sim:
-		lines[0] += " · SIM"
-	var font: Font = Palette.FONT
-	var display: Font = Palette.DISPLAY
-	var light := Palette.color("light")
-	var frame := Palette.color("frame")
-	var size := PLATE_TITLE
-	var tw := display.get_string_size(lines[1], HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	while tw > PLATE_MAX and size > 16:
-		size -= 2
-		tw = display.get_string_size(lines[1], HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var tag_w := font.get_string_size(lines[0], HORIZONTAL_ALIGNMENT_LEFT, -1, PLATE_SMALL).x
-	var sub_w := font.get_string_size(lines[2], HORIZONTAL_ALIGNMENT_LEFT, -1, PLATE_SMALL).x
-	var w := maxf(tw, maxf(tag_w, sub_w)) + PLATE_PAD.x * 2.0
-	var title_h := float(size)
-	var h := PLATE_PAD.y * 2.0 + PLATE_SMALL + 8.0 + title_h + (PLATE_SMALL + 8.0 if not lines[2].is_empty() else 0.0)
-	var r := Rect2(c - Vector2(w, h) * 0.5, Vector2(w, h))
-	# The ground under it, so the tunnel's lines never run through the letters.
-	draw_rect(r, Palette.dim(Palette.color("ground"), 0.7 * a))
-	draw_rect(r, Palette.dim(frame, 0.55 * a), false, 1.0, true)
-	for k in 4:
-		var p := Vector2(r.position.x if k % 2 == 0 else r.end.x, r.position.y if k < 2 else r.end.y)
-		var sx := 1.0 if k % 2 == 0 else -1.0
-		var sy := 1.0 if k < 2 else -1.0
-		draw_line(p, p + Vector2(sx * PLATE_CORNER, 0), Palette.dim(light, 0.8 * a), 1.0, true)
-		draw_line(p, p + Vector2(0, sy * PLATE_CORNER), Palette.dim(light, 0.8 * a), 1.0, true)
-	var y := r.position.y + PLATE_PAD.y + PLATE_SMALL
-	draw_string(font, Vector2(c.x - tag_w * 0.5, y), lines[0], HORIZONTAL_ALIGNMENT_LEFT, -1, PLATE_SMALL, Palette.dim(light, 0.55 * a))
-	y += 8.0 + title_h * 0.82
-	draw_string(display, Vector2(c.x - tw * 0.5, y), lines[1], HORIZONTAL_ALIGNMENT_LEFT, -1, size, Palette.dim(light, 0.95 * a))
-	if not lines[2].is_empty():
-		y += 8.0 + PLATE_SMALL + title_h * 0.18
-		draw_string(font, Vector2(c.x - sub_w * 0.5, y), lines[2], HORIZONTAL_ALIGNMENT_LEFT, -1, PLATE_SMALL, Palette.dim(light, 0.6 * a))
 
 
 ## The portal's blue: the frame color deepened toward the ground.

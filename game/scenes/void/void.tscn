@@ -1,4 +1,4 @@
-[gd_scene load_steps=15 format=3]
+[gd_scene load_steps=16 format=3]
 
 [ext_resource type="Shader" path="res://shaders/void.gdshader" id="1"]
 [ext_resource type="Script" path="res://scenes/void/void.gd" id="2"]
@@ -13,6 +13,7 @@
 [ext_resource type="Script" path="res://scenes/void/voyage.gd" id="11"]
 [ext_resource type="Script" path="res://scenes/void/warp.gd" id="12"]
 [ext_resource type="Script" path="res://scenes/void/bridge.gd" id="13"]
+[ext_resource type="Script" path="res://scenes/void/plate.gd" id="14"]
 
 [sub_resource type="ShaderMaterial" id="mat"]
 shader = ExtResource("1")
@@ -48,6 +49,9 @@ script = ExtResource("9")
 
 [node name="Ship" type="Node2D" parent="."]
 script = ExtResource("10")
+
+[node name="Plate" type="Node2D" parent="."]
+script = ExtResource("14")
 
 [node name="Tree" type="Node2D" parent="."]
 script = ExtResource("3")

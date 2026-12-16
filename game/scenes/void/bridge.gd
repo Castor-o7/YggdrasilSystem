@@ -96,15 +96,14 @@ func set_on(want: bool) -> void:
 	set_process(on)
 
 
-## The gate for a rally's opening names it (YGG-34, M6): its plate shows
-## the destination for the length of the sequence. A scripted rally's says
-## SIM.
+## The movement for a rally's opening names it (YGG-34, YGG-35): the gate
+## when under way, the departure when berthed. Its plate shows the
+## destination; a scripted rally's says SIM.
 func _name_gate(m: Dictionary) -> void:
-	if int(m["gear"]) != _drive.GATE or str(m.get("destination", "")).is_empty():
+	var gear := int(m["gear"])
+	if not (gear == _drive.GATE or gear == _drive.DEPART) or str(m.get("destination", "")).is_empty():
 		return
-	var gate = get_parent().get_node("Gate")
-	gate.destination = str(m["destination"])
-	gate.sim = Rally.source_name == "scripted"
+	get_parent().get_node("Plate").show_for(str(m["destination"]), gear, Rally.source_name == "scripted")
 
 
 ## The crew's pace: n teams running a job throttle the cruise. Not on

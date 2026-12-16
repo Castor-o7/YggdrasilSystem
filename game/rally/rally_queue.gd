@@ -176,7 +176,7 @@ func next(now: float, moored: bool, holding: bool, resting := false) -> Dictiona
 		return {} if moored else {"gear": ARRIVE, "why": "the rally closed"}
 	if _open:
 		if moored:
-			return {"gear": DEPART, "why": "the rally opened"}
+			return {"gear": DEPART, "why": "the rally opened", "destination": destination}
 		return {"gear": GATE, "why": "the rally opened", "destination": destination}
 	if _release:
 		if holding:
