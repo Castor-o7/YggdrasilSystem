@@ -82,6 +82,11 @@ var _boughs: Dictionary[String, Line2D] = {}
 var _laid: Array = []            # this frame's branches, far to near: [z, Branch, app, pts3, pts2, near, k, heat, bough]
 var _crown: Node2D              # trunk, OS halos, twigs, bud halos, names; breathes by modulate
 var _cores: Node2D              # the OS core and the frontmost bud's core; constant
+## The captions, drawn above every bough, bud, glow and core (YGG-63), so a
+## plated caption is never covered by another branch's bud. The crown fills
+## _caption_ops as it draws; this node draws them.
+var _captions: Node2D
+var _caption_ops: Array = []
 var _signature: Array = []      # what the crown was last drawn from
 var _geom_key: Array = []       # what the boughs' geometry was last built from
 const TIP_STEP := 0.3           # px a tip must move before the crown is redrawn
@@ -132,6 +137,10 @@ func _ready() -> void:
 	_cores.name = "Cores"
 	_cores.draw.connect(_draw_cores)
 	add_child(_cores)
+	_captions = Node2D.new()
+	_captions.name = "Captions"
+	_captions.draw.connect(_draw_captions)
+	add_child(_captions)
 
 
 func _process(dt: float) -> void:
@@ -606,8 +615,9 @@ func _build_geometry() -> void:
 	_laid.sort_custom(func(p, q): return p[0] < q[0])
 	for i in _laid.size():
 		move_child(_laid[i][8], i)
-	move_child(_crown, get_child_count() - 2)
-	move_child(_cores, get_child_count() - 1)
+	move_child(_crown, get_child_count() - 3)
+	move_child(_cores, get_child_count() - 2)
+	move_child(_captions, get_child_count() - 1)
 
 
 ## Redraw the crown only when what it shows has changed.
@@ -623,6 +633,7 @@ func _redraw_crown_if_changed() -> void:
 		_signature = sig
 		_crown.queue_redraw()
 		_cores.queue_redraw()
+		_captions.queue_redraw()
 
 
 ## The warp's surge: a bead of light at `u` (0 root .. 1 bud) on every
@@ -644,8 +655,9 @@ func _bough(id: String) -> Line2D:
 		bough.antialiased = false
 		bough.set_instance_shader_parameter("sap", _slot_key(id))
 		add_child(bough)
-		move_child(_crown, get_child_count() - 2)
-		move_child(_cores, get_child_count() - 1)
+		move_child(_crown, get_child_count() - 3)
+		move_child(_cores, get_child_count() - 2)
+		move_child(_captions, get_child_count() - 1)
 		_boughs[id] = bough
 	return bough
 
@@ -676,6 +688,7 @@ func _draw_crown() -> void:
 	var flipped: Dictionary = placed[2]
 	var plated: Dictionary = placed[3]
 	_quiet.clear()
+	_caption_ops.clear()
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
@@ -752,7 +765,7 @@ func _draw_crown() -> void:
 		# Nowhere clear of the branches (YGG-53): the caption stands on a
 		# dark plate, so a line behind it doesn't run through the words.
 		if plated.has(app.id):
-			c.draw_rect(lab.rect.grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * b.life))
+			_caption_ops.append(["rect", lab.rect.grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * b.life)])
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A claim with no session is a warning, never too faint to read
 		# (YGG-48): far or near, it reads alike.
@@ -760,12 +773,13 @@ func _draw_crown() -> void:
 			label_alpha = maxf(label_alpha, 0.62 * b.life)
 		# A hidden app's name is lifted less: it stays a step below.
 		label_alpha = minf(1.0, label_alpha * (1.0 + 0.5 * lift if dim else up))
-		c.draw_string(_font, lab.at, lab.text, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.px, Palette.dim(light, label_alpha))
+		_caption_ops.append(["text", lab.at, lab.text, lab.px, Palette.dim(light, label_alpha)])
 		# Rally mode: a second line, smaller and a step below, saying what
 		# the team holds, or why it holds nothing.
 		if not lab.sub.is_empty():
 			var sub_col := Palette.color("caution") if _sessionless(app) else light
-			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75))
+			_caption_ops.append(["text", lab.sub_at, lab.sub, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75)])
+	_captions.queue_redraw()
 
 
 ## A branch's twig ends on screen, as the crown draws them: the app's
@@ -1089,6 +1103,15 @@ func _stilled_halo(tip: Vector2, k: float) -> void:
 
 
 ## The lights that do not breathe: the OS node's core and the frontmost bud's.
+## The captions as the crown laid them out, plates first under their text.
+func _draw_captions() -> void:
+	for op in _caption_ops:
+		if op[0] == "rect":
+			_captions.draw_rect(op[1], op[2])
+		else:
+			_captions.draw_string(_font, op[1], op[2], HORIZONTAL_ALIGNMENT_LEFT, -1, op[3], op[4])
+
+
 func _draw_cores() -> void:
 	var light := Palette.color("light")
 	var gold := Palette.color("core")
