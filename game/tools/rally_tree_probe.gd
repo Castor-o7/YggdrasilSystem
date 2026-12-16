@@ -74,6 +74,13 @@ func _ready() -> void:
 	for r in quiet:
 		hushed = hushed and ETHER._hush(r.get_center(), quiet) == 0.0
 	_check("and the ether is silent at each caption", hushed)
+	# YGG-63: captions, plates included, draw on their own node above the
+	# crown and the cores, so no bud or glow covers a plated caption.
+	var kids := tree.get_children()
+	_check("captions draw last, above the crown and the cores",
+		kids[-1] == tree._captions and kids.find(tree._cores) < kids.find(tree._captions) and kids.find(tree._crown) < kids.find(tree._cores))
+	var texts: int = tree._caption_ops.filter(func(op): return op[0] == "text").size()
+	_check("every drawn caption is on that node (%d lines for %d captions)" % [texts, shown], texts >= shown and shown > 0)
 	tree.visible = false
 	_check("a hidden tree asks for no quiet", tree.quiet_rects().is_empty())
 	tree.visible = true
