@@ -16,6 +16,7 @@ fi
 # needs no service: without a pairing or a reachable service it still prints
 # one state line, saying so.
 cp yggrally.py ../game/bin/yggrally
+cp proc_cpu.py ../game/bin/proc_cpu.py   # the sessions' CPU (YGG-70), imported from beside yggrally
 chmod +x ../game/bin/yggrally
 ../game/bin/yggrally --once | python3 -c 'import json,sys; d=json.loads(sys.stdin.readline()); s=d["service"]; print("yggrally ok: service", "up" if s["up"] else "down (%s)" % s["reason"])'
 if [ "$(uname)" != "Darwin" ] && { [ -z "$WAYLAND_DISPLAY$DISPLAY" ] || ! line=$(../game/bin/yggapps --once 2>/dev/null); }; then

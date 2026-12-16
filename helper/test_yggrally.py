@@ -159,6 +159,61 @@ class Fixture(unittest.TestCase):
 
 
 class StateTests(Fixture):
+	def test_effort_from_the_roster_and_cpu(self):
+		svc = FakeService(routes())
+		host = __import__("socket").gethostname()
+		def session(nick, sid, last, machine=host):
+			return {"nickname": nick, "session_id": sid, "wake": "channel",
+				"declared": {"activity": "busy", "last_activity_at": last, "machine": machine, "pid": 4242}}
+		class Sampler:
+			def __init__(self):
+				self.roots = []
+			def sample(self, roots):
+				self.roots.append(dict(roots))
+				return {"s1": {"cores": 0.5, "read_ms": NOW}, "s2": {"cores": 0.25, "read_ms": NOW + 5}}
+		f = self.feed(svc, self.roster_cmd({"read_at": NOW, "sessions": []}))
+		f.cpu_sampler = Sampler()
+		# Six reads 30 s apart: deft-pelican's two sessions move on reads 2, 3 and 5;
+		# steely-ridge never moves; elsewhere is on another machine.
+		lasts = [100, 200, 300, 300, 400, 400]
+		for i, last in enumerate(lasts):
+			at = NOW + i * 30000
+			self.roster_cmd({"read_at": at, "sessions": [
+				session("deft-pelican", "s1", NOW + last), session("deft-pelican", "s2", NOW + 50),
+				session("steely-ridge", "s3", NOW - 9000), session("steely-ridge", "s9", NOW - 9000, machine="a1")]})
+			f.tick_side_sources({"roster": True})
+		d = f.state(True)
+		teams = {t["name"]: t for t in d["teams"]}
+		e = teams["deft-pelican"]["effort"]
+		self.assertEqual({k: v for k, v in e.items() if k != "cpu_read_ms"}, {"active_frac": 0.6,
+			"last_activity_ms": NOW + 400, "cpu": 0.75}, "3 of 5 reads moved; cpu summed over its sessions")
+		self.assertEqual(e["cpu_read_ms"], f.cpu_at, "cpu_read_ms is when it was read")
+		self.assertLess(abs(e["cpu_read_ms"] - yggrally.now_ms()), 60000)
+		self.assertEqual(teams["steely-ridge"]["effort"], {"active_frac": 0.0, "last_activity_ms": NOW - 9000},
+			"never moved; no cpu read for it")
+		self.assertNotIn("s9", f.cpu_sampler.roots[-1], "only this host's sessions are sampled")
+		self.assertEqual(f.cpu_sampler.roots[-1].get("s1"), 4242)
+		# Reads older than the window leave active_frac.
+		for i in range(6, 18):
+			self.roster_cmd({"read_at": NOW + i * 30000, "sessions": [session("deft-pelican", "s1", NOW + 400)]})
+			f.tick_side_sources({"roster": True})
+		self.assertEqual({t["name"]: t for t in f.state(False)["teams"]}["deft-pelican"]["effort"]["active_frac"], 0.0)
+		# Roster unreadable: no effort at all, as with session.
+		self.roster_cmd(fail="daemon not running")
+		f.tick_side_sources({"roster": True})
+		self.assertTrue(all("effort" not in t for t in f.state(False)["teams"]))
+
+	def test_effort_survives_a_failing_cpu_reader(self):
+		f = self.feed(FakeService(routes()), self.roster_cmd({"read_at": NOW, "sessions": [
+			{"nickname": "deft-pelican", "session_id": "s1", "declared": {"last_activity_at": NOW}}]}))
+		class Broken:
+			def sample(self, roots):
+				raise OSError("no /proc")
+		f.cpu_sampler = Broken()
+		f.tick_side_sources({"roster": True})
+		e = {t["name"]: t for t in f.state(True)["teams"]}["deft-pelican"]["effort"]
+		self.assertEqual(e, {"active_frac": 0.0, "last_activity_ms": NOW})
+
 	def test_voyage_counts_the_open_rallys_own_stories(self):
 		recs = [record(s, c, "t", story=st) for s, c, st in [
 			(10, "claim", "YGG-1"), (11, "submit", "YGG-1"),          # before the open: not this voyage

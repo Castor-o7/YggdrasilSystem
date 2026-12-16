@@ -726,7 +726,8 @@ text.
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
      "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
-               "session"?:{"count", "working", "wake", "activity", "names"}}],
+               "session"?:{"count", "working", "wake", "activity", "names"},
+               "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_read_ms"?}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
                     "daemons":[{"name", "up", "reason"?}], "lit",
@@ -796,6 +797,19 @@ token only once the certificate matches. It never touches the viewer's
 - A full state line every 30 s, or as soon as the head moves.
 - The roster every 30 s, from the first `<command> roster` that prints
   one (`--roster`, default `rally,marshal-shim`).
+- The effort signal (YGG-70), on each roster read, for the sap (YGG-66
+  draws it): `active_frac` is the share of the roster reads in the
+  trailing 5 min in which the team's newest `declared.last_activity_at`
+  moved. That clock moves with each of a session's tool calls and has no
+  keepalive (measured 12-16: idle sessions didn't move in 5 min), so one
+  long command reads as cold, and `cpu` covers it. `last_activity_ms` is
+  that newest. `cpu` is the team's sessions' process trees on this host
+  in cores (helper/proc_cpu.py, the lamplighter's: the session's own
+  cgroup when it has one, else its tree in /proc), summed over those
+  read, with `cpu_read_ms` when; it's left out, never 0, on a first
+  read, a reused pid, a failed read, or a session on another machine.
+  `effort` is absent with `session`: no roster read, or no session.
+  proc_cpu.py ships beside yggrally (build.sh, build_app.sh).
 - `rally stalls` every 60 s, after the state line so that it never
   delays one.
 - Roadmap progress (verified over all stories of each prefix, `-0`

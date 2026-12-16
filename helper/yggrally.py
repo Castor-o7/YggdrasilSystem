@@ -68,6 +68,11 @@ import time
 import urllib.parse
 from collections import deque
 
+try:                       # the sessions' process-tree CPU (YGG-70), beside this file
+	import proc_cpu
+except ImportError:
+	proc_cpu = None
+
 READ_TIMEOUT = 15.0        # each connect or read step, as Rally's client
 REQUEST_DEADLINE = 30.0    # a whole request
 MAX_REPLY = 16 * 1024 * 1024
@@ -78,6 +83,10 @@ VOYAGE_PAGES = 20          # pages of the open rally's records read in one state
 VOYAGE_STATE = {"new_story": "ready", "ready": "ready", "claim": "claimed", "submit": "submitted",
 	"amend": "submitted", "send_back": "sent_back", "verify": "verified", "release": "released"}
 VOYAGE_OPEN = ("claimed", "submitted", "sent_back")
+# The effort signal (YGG-70). declared.last_activity_at moves with each of a
+# session's tool calls and has no keepalive (measured 12-16), so a team is
+# active in a roster read when its newest one moved since the read before.
+EFFORT_WINDOW_MS = 300000  # active_frac: the share of the reads in this trailing window
 SEED_RECORDS = 600         # records read at start, for each team's last record
 SEED_TICKER = 5            # of those, the newest ticker records sent at start (YGG-49)
 LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
@@ -242,6 +251,10 @@ class Feed:
 		self.first_record = {}     # team -> at_ms of its oldest record seen
 		self.last_ran = {}         # team -> ms it was last seen running (YGG-33)
 		self.roster = None         # last good roster, as marshal-shim prints it
+		self.activity = {}         # nickname -> deque of (read_at_ms, newest last_activity_at)
+		self.cpu = {}              # session_id -> {"cores", "read_ms"}, from the last roster read
+		self.cpu_at = 0            # when that read was made: effort.cpu_read_ms
+		self.cpu_sampler = proc_cpu.Sampler() if proc_cpu is not None else None
 		self.marshal = {"up": False, "reason": "not read yet"}
 		self.stalls = None
 		self.roadmaps = None
@@ -380,6 +393,57 @@ class Feed:
 			out["commit"] = str(body["commit"])[:12]
 		if body.get("change") == "open_rally" and body.get("name"):
 			out["name"] = str(body["name"])
+		return out
+
+	def _note_activity(self, roster):
+		"""Each nickname's newest last_activity_at at this roster read, and
+		the CPU of this host's sessions (YGG-70)."""
+		at = int(roster.get("read_at") or now_ms())
+		newest = {}
+		for s in roster.get("sessions", []):
+			if not isinstance(s, dict):
+				continue
+			name = str(s.get("nickname", ""))
+			last = (s.get("declared") or {}).get("last_activity_at")
+			if name and isinstance(last, (int, float)):
+				newest[name] = max(int(last), newest.get(name, 0))
+		for name, last in newest.items():
+			reads = self.activity.setdefault(name, deque())
+			reads.append((at, last))
+			while reads and reads[0][0] < at - EFFORT_WINDOW_MS - 60000:
+				reads.popleft()
+		if self.cpu_sampler is not None:
+			host = socket.gethostname().split(".")[0].lower()
+			roots = {}
+			for s in roster.get("sessions", []):
+				d = (s.get("declared") or {}) if isinstance(s, dict) else {}
+				if str(d.get("machine", "")).split(".")[0].lower() == host and s.get("session_id") \
+						and isinstance(d.get("pid"), int):
+					roots[str(s["session_id"])] = d["pid"]
+			try:
+				self.cpu = self.cpu_sampler.sample(roots) or {}
+				self.cpu_at = now_ms()
+			except Exception as e:   # a reader's fault mustn't stop the feed
+				log("proc_cpu: %s" % e)
+				self.cpu = {}
+
+	def _effort(self, name, mine):
+		"""A team's effort (YGG-70): active_frac, the share of roster reads in
+		the trailing window in which its newest last_activity_at moved;
+		last_activity_ms, that newest; and cpu, its sessions' process trees in
+		cores, only when this host read some of them on this read."""
+		reads = [r for r in self.activity.get(name, ())]
+		now = reads[-1][0] if reads else now_ms()
+		pairs = [(a, b) for a, b in zip(reads, reads[1:]) if b[0] >= now - EFFORT_WINDOW_MS]
+		moved = sum(1 for a, b in pairs if b[1] > a[1])
+		out = {"active_frac": round(moved / len(pairs), 3) if pairs else 0.0}
+		lasts = [int((s.get("declared") or {}).get("last_activity_at") or 0) for s in mine]
+		if any(lasts):
+			out["last_activity_ms"] = max(lasts)
+		got = [self.cpu[str(s.get("session_id"))] for s in mine if str(s.get("session_id")) in self.cpu]
+		if got:
+			out["cpu"] = round(sum(float(g["cores"]) for g in got), 3)
+			out["cpu_read_ms"] = self.cpu_at   # when, not how long (proc_cpu's read_ms)
 		return out
 
 	def read_roster(self):
@@ -534,6 +598,7 @@ class Feed:
 		if due.get("roster"):
 			try:
 				self.roster = self.read_roster()
+				self._note_activity(self.roster)
 				self.marshal = {"up": True, "sessions": len(self.roster.get("sessions", [])),
 					"read_at_ms": int(self.roster.get("read_at", now_ms()))}
 				self.marshal_down_since = None
@@ -724,6 +789,8 @@ class Feed:
 				# A team is working while a session declares anything but idle
 				# (docs/stalls.md, rally's own rule).
 				t["running"] = bool(working)
+				if mine:
+					t["effort"] = self._effort(name, mine)
 				if working:
 					self.last_ran[name] = now_ms()
 			# Without a roster read `running` is unknown, and left out: Rally

@@ -71,6 +71,7 @@ if [ "$(uname)" = "Linux" ]; then
   # The rally feed (YGG-6): RallyHelper.helper_path() looks beside the
   # executable first; an export has no res://bin to fall back on (YGG-36).
   cp game/bin/yggrally "$NEW/yggrally"
+  cp game/bin/proc_cpu.py "$NEW/proc_cpu.py"   # yggrally imports it from beside itself (YGG-70)
   chmod +x "$NEW/yggapps" "$NEW/yggrally"
 
   if [ -d "$OUT" ]; then
@@ -107,6 +108,7 @@ mkdir -p dist
 echo "-- bundle helper"
 cp game/bin/yggapps "$APP/Contents/MacOS/yggapps"
 cp game/bin/yggrally "$APP/Contents/MacOS/yggrally"
+cp game/bin/proc_cpu.py "$APP/Contents/MacOS/proc_cpu.py"
 # Adding a binary invalidates the ad-hoc signature; sign again, keeping
 # the automation entitlement.
 codesign --force --deep --sign - --entitlements tools/entitlements.plist "$APP"
