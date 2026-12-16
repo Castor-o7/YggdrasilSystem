@@ -27,6 +27,10 @@ extends Node
 ## Voyage never picks the gate or the warp as a passage, brews no squall
 ## of its own, makes no port call, and once berthed it stays moored until
 ## the rally asks it to cast off. A request never cuts a sequence.
+## When every team has been idle a while the rally rests the ship (rest()):
+## idle, the engine off and the void still turning, until the first job
+## wakes it into cruise (wake()). The rest is not the hold (the operator
+## needed: ether) nor the mooring (the rally closed: berthed), YGG-32.
 
 const LEG_MINUTES := [6.0, 9.0, 12.0]
 const PASSAGE_CHANCE := 0.6
@@ -51,7 +55,8 @@ var rally := false
 ## What we are waiting on: "" (a leg is running), "first", "passage",
 ## "squall", "arrive", "berth", "depart"; in rally mode also "weather" (a
 ## requested squall), "hold" (holding ether until released) and "moored"
-## (berthed until the rally asks us to cast off).
+## (berthed until the rally asks us to cast off), "rest" (every team idle:
+## idle, not berthed, until wake()).
 var _waiting := ""
 ## A release that came while the requested squall was still blowing.
 var _released := false
@@ -138,6 +143,8 @@ func skip() -> void:
 		"hold":
 			print("voyage: skip, leaving the hold")
 			_next_leg()
+		"rest":
+			print("voyage: skip refused, resting until a team runs")
 		_:
 			print("voyage: skip, leaving the %s" % _drive.gear_name())
 			_next_leg()
@@ -300,7 +307,7 @@ func set_rally(want: bool) -> void:
 	match _waiting:
 		"moored":
 			_berth()
-		"hold":
+		"hold", "rest":
 			_next_leg()
 		"weather":
 			_released = true
@@ -387,3 +394,34 @@ func release(why: String) -> void:
 		"weather":
 			_released = true
 			print("voyage: hold released while the squall blows (%s)" % why)
+
+
+## Whether the ship is resting for the rally: every team idle.
+func resting() -> bool:
+	return on and _waiting == "rest"
+
+
+## Every team is idle: ease down to idle (not berthed, the engine off) and
+## stay there until wake(). Refused while busy, moored or holding: the
+## close and the need say more than the quiet does.
+func rest(why: String) -> bool:
+	if not on or busy() or moored() or holding():
+		return false
+	if resting():
+		return true
+	_then = 0
+	_leg_gear = _drive.IDLE
+	_waiting = "rest"
+	print("voyage: resting, idle (%s)" % why)
+	_drive.shift(_drive.IDLE)
+	return true
+
+
+## The first job anywhere: out of the rest into cruise, the engine catching.
+## Not resting, nothing done.
+func wake(why: String) -> bool:
+	if not resting():
+		return false
+	print("voyage: awake (%s)" % why)
+	_begin_leg(_drive.CRUISE, why)
+	return true

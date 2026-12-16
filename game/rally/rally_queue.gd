@@ -27,6 +27,14 @@ extends RefCounted
 ## While the pilot has the helm the queue still listens, so it knows what
 ## the rally is when the helm comes back; catch_up() then keeps only the
 ## one movement that matters most (YGG-20).
+##
+## The crew's quiet (YGG-32): the bridge says when every team has been idle
+## past its window (set_quiet). With the rally open and nothing else to
+## say, the ship rests (idle, engine off) and wakes into cruise when the
+## quiet ends. Below the close, the open and the need, which rest the
+## ship their own ways (berth, hold); landings wait out a rest, since the
+## first job wakes it anyway. Nothing is owed for it: quiet is a standing,
+## read against Voyage's resting() each time, like holding.
 
 const WARP_COOLDOWN := 600.0
 const GAP := 120.0
@@ -43,6 +51,8 @@ const DEPART := 11
 
 var rally_open := false     ## as the events have told it
 var need := false           ## the operator is needed, as the events have told it
+var quiet := false          ## every team idle past the window, as the bridge says
+var _quiet_why := ""
 
 var _open := false          # a gate owed (the rally opened)
 ## The opened rally's name, as its event gave it: the gate's plate names it
@@ -151,10 +161,17 @@ func backlog(data: Dictionary) -> void:
 		_latest = {"story": latest.get("story", ""), "commit": latest.get("commit", ""), "team": ""}
 
 
+## Every team idle past the window (or not), with the reason for the log.
+func set_quiet(q: bool, why := "") -> void:
+	quiet = q
+	_quiet_why = why
+
+
 ## The movement owed now, or {} for none: {"gear", "why"}, or
-## {"release": true, "why"} to let go of a hold. `moored` and `holding`
-## are Voyage's (moored() and holding()). Doesn't change the queue.
-func next(now: float, moored: bool, holding: bool) -> Dictionary:
+## {"release": true, "why"} to let go of a hold, {"rest": true, "why"} to
+## rest, {"wake": true, "why"} to wake. `moored`, `holding` and `resting`
+## are Voyage's (moored(), holding(), resting()). Doesn't change the queue.
+func next(now: float, moored: bool, holding: bool, resting := false) -> Dictionary:
 	if _close:
 		return {} if moored else {"gear": ARRIVE, "why": "the rally closed"}
 	if _open:
@@ -168,7 +185,11 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 		return {"gear": SQUALL, "why": "the operator is needed"}
 	if _hold and not moored and not holding:
 		return {"gear": ETHER, "hold": true, "why": "the operator is still needed"}
-	if _landed > 0 and not moored and not holding and not need \
+	if resting and not quiet:
+		return {"wake": true, "why": _quiet_why if not _quiet_why.is_empty() else "a team is at work"}
+	if quiet and rally_open and not need and not moored and not holding and not resting:
+		return {"rest": true, "why": _quiet_why if not _quiet_why.is_empty() else "every team idle"}
+	if _landed > 0 and not moored and not holding and not resting and not need \
 			and now - _last_warp >= WARP_COOLDOWN and now - _last_move >= GAP:
 		var why := "landed %s @%s" % [_latest.get("story", "?"), _latest.get("commit", "?")]
 		if _landed > 1:
@@ -179,6 +200,8 @@ func next(now: float, moored: bool, holding: bool) -> Dictionary:
 
 ## Voyage took `m` (from next()) at `now`: what it paid off is settled.
 func taken(m: Dictionary, now: float) -> void:
+	if m.get("rest", false) or m.get("wake", false):
+		return
 	if m.get("release", false):
 		_release = false
 		return
@@ -249,4 +272,5 @@ func describe() -> String:
 	if _onset: owed.append("squall")
 	if _hold: owed.append("hold")
 	if _landed > 0: owed.append("%d landed" % _landed)
+	if quiet: owed.append("quiet")
 	return "nothing owed" if owed.is_empty() else ", ".join(owed)

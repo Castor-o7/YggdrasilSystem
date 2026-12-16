@@ -20,6 +20,7 @@ func _ready() -> void:
 	_landings()
 	_need()
 	_backlogs()
+	_quiet()
 	print("rally_queue_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -162,3 +163,50 @@ func _backlogs() -> void:
 	s.adopt(true, true)
 	s.backlog({"counts": {"landed": 0, "rally_opened": 0, "rally_closed": 0}, "need": {"was": true, "now": false}})
 	_check(s.next(0.0, false, true).get("release", false), "a need that cleared in the gap: let go of the hold")
+
+
+## The crew's quiet (YGG-32): all idle rests the ship, a job wakes it, and
+## the need, the close and the mooring outrank the quiet.
+func _quiet() -> void:
+	var q := RallyQueue.new()
+	q.adopt(true, false)
+	q.set_quiet(true, "every team idle 5 min")
+	var m := q.next(0.0, false, false, false)
+	_check(m.get("rest", false) and "idle" in m["why"], "all idle, the rally open: rest (%s)" % m.get("why", ""))
+	q.taken(m, 0.0)
+	_check(q.next(1.0, false, false, true).is_empty(), "resting and still quiet: nothing owed")
+	q.offer("landed", {"story": "YGG-9", "commit": "abc"})
+	_check(q.next(2000.0, false, false, true).is_empty(), "a landing waits out the rest")
+	q.set_quiet(false, "deft-pelican started a job")
+	m = q.next(2001.0, false, false, true)
+	_check(m.get("wake", false) and "deft-pelican" in m["why"], "a job: wake (%s)" % m.get("why", ""))
+	q.taken(m, 2001.0)
+	_check(_gear(q.next(2002.0, false, false, false)) == q.WARP, "awake, the landing's warp comes")
+	# The need outranks the quiet: a squall from the rest, then a hold, never a rest.
+	var n := RallyQueue.new()
+	n.adopt(true, false)
+	n.set_quiet(true)
+	n.offer("need_set", {})
+	m = n.next(0.0, false, false, true)
+	_check(_gear(m) == n.SQUALL, "need while resting: the squall (%s)" % n.describe())
+	n.taken(m, 0.0)
+	_check(n.next(1.0, false, true, false).is_empty(), "holding for the need and quiet: still the hold, no rest")
+	n.offer("need_cleared", {})
+	m = n.next(2.0, false, true, false)
+	_check(m.get("release", false), "need cleared: release first")
+	n.taken(m, 2.0)
+	_check(n.next(3.0, false, false, false).get("rest", false), "then, still quiet: rest")
+	# The close outranks the quiet: arrival from the rest, and moored is no rest.
+	var c := RallyQueue.new()
+	c.adopt(true, false)
+	c.set_quiet(true)
+	c.offer("rally_closed", {})
+	m = c.next(0.0, false, false, true)
+	_check(_gear(m) == c.ARRIVE, "close while resting: arrival")
+	c.taken(m, 0.0)
+	_check(c.next(1.0, true, false, false).is_empty(), "moored and quiet: nothing owed, no rest")
+	# No rally, no rest.
+	var z := RallyQueue.new()
+	z.adopt(false, false)
+	z.set_quiet(true)
+	_check(z.next(0.0, false, false, false).is_empty(), "quiet with no rally open: no rest")
