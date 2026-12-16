@@ -37,7 +37,7 @@ projects with `rally rally-project`.
 
 ## 3. Start the cockpit in rally mode
 
-    dist/linux/YggdrasilSystem.x86_64 --rally
+    dist/linux/YggdrasilSystem.x86_64 -- --rally
 
 Or press R in a running cockpit. The helper reads the service with the
 viewer's read-only pairing, `~/.config/rally/viewer.json`. Without it the
@@ -50,10 +50,10 @@ chrono says RALLY · NO LINK and the tree stays bare.
 | Linking | Chrono: RALLY · LINKING, then `RALLY 0xD · T+00:00`. |
 | Depart | From a berth the ship departs, then the gate, which names the destination (YGG-34). |
 | Started late | Started mid-rally, the cockpit skips the gate: a cruise leg, already under way. |
-| Cruise | The tree grows a branch per team. The drive's pace follows `Rally.running_count()`: more teams at work, a faster cruise (YGG-31). |
+| Cruise | The tree grows a branch per team. The pace is the crew: a quarter throttle for each team running a job, full at four (YGG-31). |
 | Landings | A merge is a warp, at most one every 10 minutes; the rest fold into it. |
 | Operator needed | An urgent inbox item: a squall, then a hold until it's answered. |
-| All idle | No team has run for the idle window: the engine eases down to idle, the void still moving. The first job anywhere resumes the cruise (YGG-32). |
+| Rest | No team has run or landed for 5 minutes: the ship rests, idle with the engine off, not berthed. The first job or landing wakes it into cruise (YGG-32). |
 | Feed lost | The tree freezes as it was, then dims; the chrono says RALLY · NO LINK. |
 
 ## 5. End the voyage
@@ -65,7 +65,8 @@ rally opens.
 
 ## Dry run
 
-`--rally-scripted voyage_day` plays the same day in 110 s: open at 5 s,
-four teams run, all idle from 35 s to 75 s, one resumes until 100 s,
-close at 110 s. Stills of each step: `screenshots/first-voyage/`
+    dist/linux/YggdrasilSystem.x86_64 -- --rally-scripted voyage_day --rest-after=15
+
+plays the same day in 110 s: the gate at 5 s, four teams run until 35 s,
+the rest from 50 s, one team wakes it at 75 s, the arrival at 110 s. Stills of each step: `screenshots/first-voyage/`
 (pending YGG-31, YGG-32 and YGG-35).
