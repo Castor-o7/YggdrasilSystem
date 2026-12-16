@@ -292,6 +292,14 @@ func _count_crew() -> void:
 		crew_changed.emit(n)
 
 
+## Marshal is down only because no roster reader runs here (YGG-42): each
+## is missing or lacks the command. The daemon may be fine; the cockpit says
+## so as a caution, never "Marshal unreachable".
+func no_reader() -> bool:
+	var s: Dictionary = _up.get("marshal", {})
+	return not s.get("up", false) and bool(s.get("no_reader", false))
+
+
 ## Unix seconds the section was last read good, for "as of"; 0 if never.
 func read_at(section: String) -> float:
 	var a := age(section)
@@ -341,6 +349,7 @@ func _ingest_state(d: Dictionary) -> void:
 			_got[section] = clock
 		else:
 			_set_down(section, str(s.get("reason", "down")), float(s.get("since_ms", 0)) / 1000.0)
+			_up[section]["no_reader"] = bool(s.get("no_reader", false))
 	if service_up and d.get("teams") is Array:
 		_ingest_teams(d["teams"])
 		state["teams"] = d["teams"]

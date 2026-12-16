@@ -272,8 +272,17 @@ func _marshal_down() -> void:
 	_check(_alive_names().size() == 4, "marshal_down: the teams stay on the tree")
 	_check(earwig_windows == 2 and Rally.apps["balmy-earwig"].windows == 2 and Rally.apps["balmy-earwig"].wake == "channel",
 		"marshal_down: session facts hold their last read value")
+	_check(not Rally.no_reader(), "marshal_down: a reader ran and got nothing: unreachable, not no reader")
 	_run_to(src, 46.0)
 	_check(Rally.up("marshal"), "marshal_down: Marshal back at t=46")
+	src = _play("no_reader")
+	_run_to(src, 20.0)
+	_check(not Rally.up("marshal") and Rally.no_reader() and Rally.reason("marshal").begins_with("no roster reader"),
+		"no_reader: Marshal unread, flagged no_reader, with the helper's reason")
+	var lamps: Array = Rally.state["lamplighter"]["daemons"]
+	_check(lamps.filter(func(l): return l["name"] == "marshal")[0]["up"], "no_reader: the daemon's own lamp stays lit")
+	_run_to(src, 46.0)
+	_check(Rally.up("marshal") and not Rally.no_reader(), "no_reader: cleared when a roster reads")
 
 
 func _voyage() -> void:

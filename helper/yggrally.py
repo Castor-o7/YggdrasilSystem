@@ -14,11 +14,14 @@
 #     is the viewer's read-only one, ~/.config/rally/viewer.json (Josh,
 #     2026-12-15). GET only: it never writes, never uses the viewer's
 #     /api/status or /api/tick;
-#   - the roster, from the first of --roster's commands that prints one as
-#     `<command> roster` (default "rally,marshal-shim"). Today neither does:
-#     upstream marshal-shim 0.60 dropped `roster` and Rally reads Marshal
-#     itself (RAL-199) without printing it, so the feed says Marshal is
-#     down, with that reason, until one does. Marshal only: Muster is retired;
+#   - the roster, from the first of --roster's command lines that prints one
+#     (default "marshal-roster,rally roster,marshal-shim roster"). The
+#     lamplighter's standalone read-only reader comes first; upstream
+#     marshal-shim 0.60 dropped `roster` and `rally roster` doesn't exist yet.
+#     When no reader runs (each missing or not knowing the command) Marshal
+#     is down with "no_reader": true, a caution on the cockpit, never "Marshal
+#     unreachable"; only a reader that runs and gets no roster is that
+#     (YGG-42). Marshal only: Muster is retired;
 #   - `rally stalls`, read-only, for the stall rows;
 #   - the lamplighter's own health report (helper/lamplighter_health.py),
 #     ~/.local/state/lamplighter/health.json unless --lamplighter names
@@ -45,11 +48,13 @@
 # stalls --quiet-after` is given, and the state line says which it used.
 #
 #   yggrally [--interval 30] [--probe 10] [--once] [--after N] [--config PATH]
-#            [--rally BIN] [--roster CMD,CMD] [--lamplighter FILE]
+#            [--rally BIN] [--roster "CMD ARGS,CMD ARGS"] [--lamplighter FILE]
 #
 # Python 3 standard library only.
 
 import hashlib
+import re
+import shlex
 import hmac
 import json
 import os
@@ -89,6 +94,16 @@ def now_ms():
 
 class Down(Exception):
 	"""A source can't be read now; its message is the reason, in a few words."""
+
+
+class NoReader(Down):
+	"""No roster reader runs here: each is missing or doesn't know the command.
+	Marshal may be fine; the cockpit can't tell (YGG-42)."""
+
+
+## A reader that ran but doesn't have the command: clap's and marshal-shim's words.
+UNKNOWN_COMMAND = re.compile(r"unrecognized (sub)?command|unknown (sub)?command|unknown argument|"
+	r"unrecognized argument|invalid (sub)?command|no such (sub)?command", re.I)
 
 
 # --- The service -------------------------------------------------------------
@@ -351,19 +366,29 @@ class Feed:
 
 	def read_roster(self):
 		why = []
-		for cmd in [c.strip() for c in self.opts["roster"].split(",") if c.strip()]:
+		ran = False         # a reader ran and knew the command: its failure is Marshal's
+		for line in [c.strip() for c in self.opts["roster"].split(",") if c.strip()]:
+			argv = shlex.split(line)
+			cmd = argv[0]
 			try:
-				out = subprocess.run([cmd, "roster"], capture_output=True, text=True, timeout=20)
-			except FileNotFoundError:
+				out = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+			except (FileNotFoundError, PermissionError):
 				why.append("%s isn't installed" % cmd)
 				continue
 			except subprocess.TimeoutExpired:
+				ran = True
 				why.append("%s took too long" % cmd)
 				continue
 			if out.returncode != 0:
 				first = (out.stderr.strip().splitlines() or ["failed"])[0]
-				why.append("%s: %s" % (cmd, first.removeprefix("Error: ").removeprefix("error: ")[:80]))
+				first = first.removeprefix("Error: ").removeprefix("error: ")
+				if UNKNOWN_COMMAND.search(first):
+					why.append("%s has no roster command" % line)
+				else:
+					ran = True
+					why.append("%s: %s" % (cmd, first[:80]))
 				continue
+			ran = True
 			try:
 				d = json.loads(out.stdout)
 			except ValueError:
@@ -372,7 +397,9 @@ class Feed:
 			if isinstance(d, dict) and isinstance(d.get("sessions"), list):
 				return d
 			why.append("%s printed no roster" % cmd)
-		raise Down("no roster: " + "; ".join(why) if why else "no roster command given")
+		if not ran:
+			raise NoReader("no roster reader: " + "; ".join(why) if why else "no roster command given")
+		raise Down("no roster: " + "; ".join(why))
 
 	def read_stalls(self):
 		# Rally's stalls read the roster their own way (RAL-199).
@@ -422,6 +449,8 @@ class Feed:
 				if self.marshal_down_since is None:
 					self.marshal_down_since = now_ms()
 				self.marshal = {"up": False, "reason": str(e), "since_ms": self.marshal_down_since}
+				if isinstance(e, NoReader):
+					self.marshal["no_reader"] = True
 		if due.get("stalls"):
 			s = self.read_stalls()
 			if s is not None:
@@ -631,7 +660,7 @@ def parse_args(argv):
 	opts = {"interval": 30.0, "probe": 10.0, "roster_every": 30.0, "stalls_every": 60.0,
 		"roadmaps_every": 300.0, "once": False, "lamplighter": None, "after": None,
 		"config": os.path.expanduser("~/.config/rally/viewer.json"),
-		"rally": "rally", "roster": "rally,marshal-shim"}
+		"rally": "rally", "roster": "marshal-roster,rally roster,marshal-shim roster"}
 	i = 0
 	while i < len(argv):
 		a = argv[i]

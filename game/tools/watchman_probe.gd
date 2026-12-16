@@ -60,6 +60,24 @@ func _ready() -> void:
 	await _frames(6)
 	_check(not _keys().has("rally:service") and not w.failing, "service back: cleared")
 
+	src = Rally.use_synthetic("marshal_down")
+	src.seek(20.0)
+	await _frames(6)
+	_check(_keys().has("rally:marshal") and Register.level() == Register.CRITICAL, "marshal down: unreachable is critical")
+
+	src = Rally.use_synthetic("no_reader")
+	src.seek(20.0)
+	await _frames(6)
+	_check(not _keys().has("rally:marshal"), "no reader: never \"marshal unreachable\" (%s)" % [_keys().keys()])
+	_check(_keys().has("rally:roster-reader") and _keys()["rally:roster-reader"][0] == Register.CAUTION,
+		"no reader: a caution, with the reason")
+	_check(str(_keys().get("rally:roster-reader", ["", "", ""])[2]).contains("no roster reader"), "no reader: the helper's reason")
+	_check(Register.level() == Register.CAUTION, "no reader: the Register's level is caution, not critical")
+	await _shot("no_reader")
+	src.seek(50.0)
+	await _frames(6)
+	_check(not _keys().has("rally:roster-reader"), "no reader: cleared once a roster reads")
+
 	Rally.stop()
 	await _frames(4)
 	_check(_keys().is_empty(), "stopped: every proposal withdrawn")

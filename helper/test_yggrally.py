@@ -203,10 +203,40 @@ class StateTests(Fixture):
 		d = f.state(True)
 		self.assertTrue(d["service"]["up"])
 		self.assertFalse(d["marshal"]["up"])
-		self.assertIn("unknown argument: roster", d["marshal"]["reason"])
+		self.assertIn("has no roster command", d["marshal"]["reason"])
+		self.assertTrue(d["marshal"].get("no_reader"), "a reader without the command is no reader, not Marshal down")
 		self.assertTrue(d["teams"])
 		self.assertTrue(all("session" not in t for t in d["teams"]), "no session facts without a roster read")
 		self.assertTrue(all("running" not in t for t in d["teams"]), "running is unknown, not false, without a roster")
+
+	def test_no_reader_is_not_marshal_unreachable(self):
+		"""Missing readers and readers without the command: a caution, not
+		Marshal down (YGG-42). Only a reader that runs and fails is that."""
+		svc = FakeService(routes())
+		unknown = self.roster_cmd(fail="unrecognized subcommand 'roster'")
+		f = self.feed(svc, "/nonexistent/marshal-roster,%s" % unknown)
+		f.tick_side_sources({"roster": True})
+		m = f.state(True)["marshal"]
+		self.assertFalse(m["up"])
+		self.assertTrue(m.get("no_reader"), m)
+		self.assertIn("no roster reader", m["reason"])
+		self.assertIn("marshal-roster isn't installed", m["reason"])
+		self.assertIn("has no roster command", m["reason"])
+		f.opts["roster"] = "/nonexistent/marshal-roster,%s" % self.roster_cmd(fail="could not reach the daemon at ws://localhost:6155 within 10s")
+		f.tick_side_sources({"roster": True})
+		m = f.state(True)["marshal"]
+		self.assertFalse(m["up"])
+		self.assertNotIn("no_reader", m, "a reader ran and couldn't reach the daemon: unreachable")
+		self.assertIn("could not reach the daemon", m["reason"])
+
+	def test_the_first_reader_that_runs(self):
+		svc = FakeService(routes())
+		roster = {"read_at": NOW, "sessions": [{"nickname": "deft-pelican", "wake": "channel", "declared": {"activity": "busy"}}]}
+		f = self.feed(svc, "/nonexistent/marshal-roster, %s" % self.roster_cmd(roster))
+		f.tick_side_sources({"roster": True})
+		self.assertTrue(f.state(True)["marshal"]["up"])
+		self.assertEqual(yggrally.parse_args([])["roster"].split(",")[0], "marshal-roster",
+			"the lamplighter's standalone reader comes first")
 
 	def test_last_ran_holds_through_idle_and_marshal_down(self):
 		svc = FakeService(routes())

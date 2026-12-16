@@ -16,6 +16,10 @@ extends RallySource
 ##   service_down  the service is unreachable; at FAULT_END it comes back with
 ##                 the missed records and one coalesced backlog line.
 ##   marshal_down  the roster can't be read: teams lose their session facts.
+##   no_reader     from FAULT_AT to FAULT_END no roster reader runs here (each
+##                 missing or without the command): Marshal down with
+##                 no_reader, a caution, while the daemon's lamp stays lit
+##                 (YGG-42).
 ##   voyage        no rally until 5 s, then the rally opens, the operator is
 ##                 needed from 30 s to 40 s, and it closes at 80 s.
 ##   restart       at RESTART_AT steely-ridge's session restarts as keen-ridge,
@@ -43,7 +47,8 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day", "no_reader"]
+const NO_READER := "no roster reader: marshal-roster isn't installed; rally roster has no roster command; marshal-shim roster has no roster command"
 const DAY_OPEN_AT := 5.0
 const DAY_IDLE_AT := 35.0
 const DAY_RESUME_AT := 75.0
@@ -137,6 +142,11 @@ func _helper_alive(t: float) -> bool:
 
 
 func _marshal_up(t: float) -> bool:
+	return not (scenario in ["marshal_down", "no_reader"] and t >= FAULT_AT and t < FAULT_END)
+
+
+## The daemon itself: down only in marshal_down; with no reader it's fine.
+func _daemon_up(t: float) -> bool:
 	return not (scenario == "marshal_down" and t >= FAULT_AT and t < FAULT_END)
 
 
@@ -301,10 +311,12 @@ func state_at(t: float) -> Dictionary:
 		d["service"] = {"up": false, "reason": "the service took too long to reply", "since_ms": _ms(FAULT_AT)}
 	if _marshal_up(t):
 		d["marshal"] = {"up": true, "sessions": 7, "read_at_ms": _ms(t)}
+	elif scenario == "no_reader":
+		d["marshal"] = {"up": false, "reason": NO_READER, "since_ms": _ms(FAULT_AT), "no_reader": true}
 	else:
 		d["marshal"] = {"up": false, "reason": "couldn't reach the daemon at ws://localhost:6155 within 10s", "since_ms": _ms(FAULT_AT)}
 	var lamps := [
-		{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _marshal_up(t)},
+		{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _daemon_up(t)},
 		{"name": "marshal-postgres", "up": true}, {"name": "ci-local", "up": true},
 		{"name": "nerviewer", "up": true}, {"name": "digest", "up": true}, {"name": "viewer", "up": true}]
 	for l in lamps:

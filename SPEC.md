@@ -644,6 +644,15 @@ Workspace's apps do. With Marshal down and the service up, the name
 holds and the session facts keep their last value. A team withers for
 good only when a good read no longer lists it.
 
+**No roster reader** (YGG-42). The helper tries the roster readers in
+order: `marshal-roster` (the lamplighter's standalone read-only reader),
+`rally roster`, `marshal-shim roster`. When none runs, because each is
+missing or doesn't know the command, Marshal is down with `no_reader`:
+`Rally.no_reader()`, and the watchman raises a caution, "no roster
+reader", with the helper's reason. It never raises "marshal unreachable",
+since nothing has asked the daemon. Only a reader that runs and gets no
+roster is unreachable, which is critical.
+
 **The crew's pace** (YGG-33, M6 "the voyage loop"). The drive reads two
 numbers and one signal. `running_count()` is how many teams run a job
 now. It counts the teams in the rally's picture that aren't resting: those
@@ -680,7 +689,7 @@ text.
      "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
                "session"?:{"count", "working", "wake", "activity", "names"}}],
-     "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms"},
+     "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
                     "daemons":[{"name", "up", "reason"?}], "lit",
                     "tmp":{"used", "total", "used_frac"}, "disk":{"used", "total", "used_frac"}}}

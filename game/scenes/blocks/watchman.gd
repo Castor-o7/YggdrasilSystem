@@ -121,7 +121,11 @@ func _propose() -> void:
 			if urgent > 0:
 				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent]
 		if Rally.failing("marshal"):
-			want["rally:marshal"] = [Register.CRITICAL, "marshal unreachable", Rally.hull_reason("marshal")]
+			if Rally.no_reader():
+				# No reader runs here: we can't see Marshal, not Marshal down (YGG-42).
+				want["rally:roster-reader"] = [Register.CAUTION, "no roster reader", Rally.hull_reason("marshal")]
+			else:
+				want["rally:marshal"] = [Register.CRITICAL, "marshal unreachable", Rally.hull_reason("marshal")]
 	for key in _proposed:
 		if not want.has(key):
 			Register.clear(key)
