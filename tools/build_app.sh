@@ -66,9 +66,12 @@ if [ "$(uname)" = "Linux" ]; then
     exit 1
   fi
 
-  echo "-- helper beside the binary"
+  echo "-- helpers beside the binary"
   cp game/bin/yggapps "$NEW/yggapps"
-  chmod +x "$NEW/yggapps"
+  # The rally feed (YGG-6): RallyHelper.helper_path() looks beside the
+  # executable first; an export has no res://bin to fall back on (YGG-36).
+  cp game/bin/yggrally "$NEW/yggrally"
+  chmod +x "$NEW/yggapps" "$NEW/yggrally"
 
   if [ -d "$OUT" ]; then
     mv "$OUT" "$OUT.prev.$$"
@@ -103,6 +106,7 @@ mkdir -p dist
 
 echo "-- bundle helper"
 cp game/bin/yggapps "$APP/Contents/MacOS/yggapps"
+cp game/bin/yggrally "$APP/Contents/MacOS/yggrally"
 # Adding a binary invalidates the ad-hoc signature; sign again, keeping
 # the automation entitlement.
 codesign --force --deep --sign - --entitlements tools/entitlements.plist "$APP"

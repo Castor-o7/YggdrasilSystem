@@ -3,6 +3,19 @@
 A runbook for M6's last piece: Josh picks a destination and watches the
 voyage from open to berth (YGG-36).
 
+## 0. Build the cockpit
+
+The cockpit Josh runs is `~/Documents/Grimoire/YggdrasilSystem/dist/linux/YggdrasilSystem.x86_64`,
+started with no arguments. Before the voyage, build it from main, with the
+yggapps and yggrally helpers beside it:
+
+    cd ~/Documents/Grimoire/YggdrasilSystem
+    git pull --ff-only
+    tools/build_app.sh        # helper/build.sh, the export, the helpers beside it
+
+The build swaps `dist/linux` by rename, so a running cockpit keeps flying
+the old one until it's quit and started again (Q, then step 3).
+
 ## 1. Name the destination
 
 In the watchman's TUI, Josh says where we're going and what the work is:
@@ -11,6 +24,9 @@ rally's name. Its first word is the rally's number on the chrono, so it
 can start with one, as `0xD Hearth` does.
 
 ## 2. The watchman opens the rally
+
+Only one rally is open at a time. The watchman closes 0xC first, once YGG's
+roadmap is done: `rally close-rally --note "YGG's roadmap done"`.
 
     rally open-rally --name "0xD Hearth" --project YGG --project RAL \
       --team <nickname> --team <nickname>
