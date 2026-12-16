@@ -14,6 +14,11 @@ extends Node
 ##   3540        the rally closes: arrival
 ## A state line every 30 s, as the helper's interval.
 ##
+## Then the voyage loop (M6, YGG-32): the synthetic `voyage_day` with a
+## 15 s rest window. The rally opens at 5 s with four teams running, all
+## go idle at 35 s (the ship rests at 50 s), deft-pelican runs 75..100 s
+## (awake into cruise), and the rally closes at 110 s (the arrival).
+##
 ## The 60 fps seconds: each simulated second the drive is stepped with
 ## Pace's requests cleared, and the second counts if it asked for 60
 ## (drive.gd stirs in the gate, the warp's sweep, debris and the squall).
@@ -63,6 +68,7 @@ func _ready() -> void:
 	print("rally_sim: seed %d" % _seed)
 	var plain := _plain_voyage()
 	var rally := _busy_hour()
+	var day := _voyage_day()
 	var per_hour := float(plain["fast"]) / VOYAGE_HOURS
 	print("rally_sim: plain Voyage, %d h: %d s at 60 fps (%.0f s an hour; most in an hour %d s); by gear %s" % [
 		VOYAGE_HOURS, plain["fast"], per_hour, plain["worst_hour"], plain["by_gear"]])
@@ -74,6 +80,7 @@ func _ready() -> void:
 	_check(rally["fast"] - rally["by_gear"].get("gate", 0) <= plain["worst_hour"],
 		"rally mode, the once-a-rally gate aside, costs no more than plain Voyage's dearest hour (%d s vs %d s)" % [
 			rally["fast"] - rally["by_gear"].get("gate", 0), plain["worst_hour"]])
+	print("rally_sim: the voyage day: %d s at 60 fps, %d of them resting" % [day["fast"], day["rest_fast"]])
 	print("rally_sim: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -209,3 +216,52 @@ func _busy_hour() -> Dictionary:
 	Rally.stop()
 	v.queue_free()
 	return {"fast": fast, "by_gear": by_gear}
+
+
+## voyage_day through the bridge, its source stepped by hand (YGG-32).
+func _voyage_day() -> Dictionary:
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	v.bridge.set_on(true)
+	v.bridge.rest_after = 15.0
+	var drive = v.drive
+	var moves: Array = []
+	var last_gear: int = drive.gear
+	var fast := 0
+	var rest_fast := 0
+	var rest_from := -1
+	var rest_to := -1
+	for t in 200:
+		src._process(1.0)
+		Rally._process(1.0)
+		var resting: bool = v.voyage.resting()
+		if _drive_second(drive):
+			fast += 1
+			if resting:
+				rest_fast += 1
+		v.voyage._process(1.0)
+		v.bridge._process(1.0)
+		if v.voyage.resting() and rest_from < 0:
+			rest_from = t + 1
+		if rest_from >= 0 and rest_to < 0 and not v.voyage.resting():
+			rest_to = t + 1
+		if drive.gear != last_gear:
+			moves.append([t + 1, drive.gear_name()])
+			last_gear = drive.gear
+	print("rally_sim: the voyage day, movements %s; resting %d..%d s" % [moves, rest_from, rest_to])
+	var at := func(name: String) -> Array:
+		return moves.filter(func(m): return m[1] == name).map(func(m): return m[0])
+	var w: float = SyntheticRallySource.DAY_IDLE_AT + v.bridge.rest_after
+	_check(at.call("gate").size() == 1, "the voyage day: one gate, at the open (%s)" % [at.call("gate")])
+	_check(rest_from >= w and rest_from <= w + 2, "all idle at %d s: resting from %d s" % [int(SyntheticRallySource.DAY_IDLE_AT), rest_from])
+	_check(rest_to >= SyntheticRallySource.DAY_RESUME_AT and rest_to <= SyntheticRallySource.DAY_RESUME_AT + 2,
+		"deft-pelican's job wakes it at %d s" % rest_to)
+	_check(rest_fast == 0, "no 60 fps second while resting (%d)" % rest_fast)
+	var arr: Array = at.call("arrival")
+	_check(arr.size() == 1 and arr[0] >= SyntheticRallySource.DAY_CLOSE_AT, "the close: one arrival (%s)" % [arr])
+	_check(drive.berthed and v.voyage.moored() and not v.voyage.resting(), "berthed, moored, not resting")
+	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()
+	return {"fast": fast, "rest_fast": rest_fast}

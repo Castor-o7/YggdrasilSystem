@@ -57,6 +57,7 @@ func _ready() -> void:
 	_old_questions()
 	_helm()
 	_crew_pace()
+	_crew_rest()
 	print("bridge_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
 
@@ -194,14 +195,14 @@ func _helm() -> void:
 
 ## A voyage_day line at t with Marshal failing for the last two minutes and
 ## every team reported idle: what a stale feed could say (YGG-31).
-func _stale_line(src: SyntheticRallySource, t: float) -> Dictionary:
+func _stale_line(src: SyntheticRallySource, t: float, running := false) -> Dictionary:
 	var line: Dictionary = src.state_at(t)
 	line["marshal"] = {"up": false, "reason": "probe: marshal unread",
 		"since_ms": int((Time.get_unix_time_from_system() - 120.0) * 1000.0)}
 	var teams: Array = []
 	for raw in line.get("teams", []):
 		var d: Dictionary = raw.duplicate()
-		d["running"] = false
+		d["running"] = running
 		teams.append(d)
 	line["teams"] = teams
 	return line
@@ -237,3 +238,76 @@ func _crew_pace() -> void:
 	_check(v.drive._crew == -1, "rally mode off: the workspace has the throttle again")
 	Rally.stop()
 	v.queue_free()
+
+
+## The crew's quiet (YGG-32), voyage_day with a 15 s window: all idle from
+## 35 s rests the ship at 50 s; deft-pelican's job at 75 s wakes it; the
+## close at 110 s berths it. A need while resting is a hold; stale data
+## neither enters nor leaves the rest.
+func _crew_rest() -> void:
+	var v := _fresh()
+	var src: SyntheticRallySource = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	v.bridge.set_on(true)
+	v.bridge.rest_after = 15.0
+	var day := _run(src, v, 49, 0)
+	_check(_first(day, "gate") > 0 and not v.voyage.resting(), "the gate at the open; under way until the window (%s)" % [day])
+	day += _run(src, v, 11, 49)
+	_check(v.voyage.resting() and v.drive.gear == v.drive.IDLE and not v.drive.berthed,
+		"all idle 15 s: resting, idle, not berthed (%s)" % v.drive.gear_name())
+	var rest := _run(src, v, 14, 60)
+	_check(rest.is_empty() and v.voyage.resting(), "still resting to 74 s, no shifts (%s)" % [rest])
+	var woke := _run(src, v, 6, 74)
+	_check(not v.voyage.resting() and _first(woke, "cruise") in [75, 76, 77],
+		"deft-pelican's job at 75 s: awake into cruise (%s)" % [woke])
+	var home := _run(src, v, 120, 80)
+	_check(_first(home, "idle") == -1 or _first(home, "arrival") < _first(home, "idle"),
+		"no rest before the close at 110 s (%s)" % [home])
+	_check(v.voyage.moored() and not v.voyage.resting(), "the close: moored, not resting")
+	v.bridge.set_on(false)
+	Rally.stop()
+	v.queue_free()
+	# A need while resting: the squall and the hold, then the rest again.
+	var w := _fresh()
+	src = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	w.bridge.set_on(true)
+	w.bridge.rest_after = 15.0
+	_run(src, w, 60, 0)
+	_check(w.voyage.resting(), "resting at 60 s")
+	_events([["need_set"]])
+	var need := _run(null, w, 40, 60)
+	_check(_first(need, "squall") > 0 and w.voyage.holding() and not w.voyage.resting(),
+		"need while resting: the squall, then the hold (%s)" % [need])
+	_events([["need_cleared"]])
+	var after := _run(null, w, 5, 100)
+	_check(w.voyage.resting() and after.size() == 1 and after[0][1] == "idle",
+		"need cleared, still all idle: straight back to the rest (%s)" % [after])
+	w.bridge.set_on(false)
+	Rally.stop()
+	w.queue_free()
+	# Stale: Marshal failing says a team runs; the rest holds. Says all idle; no rest begins.
+	var x := _fresh()
+	src = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	x.bridge.set_on(true)
+	x.bridge.rest_after = 15.0
+	_run(src, x, 60, 0)
+	Rally.ingest(_stale_line(src, 60.0, true))
+	var stale := _run(null, x, 20, 60)
+	_check(x.voyage.resting() and stale.is_empty(), "stale, a team reads as running: the rest holds (%s)" % [stale])
+	x.bridge.set_on(false)
+	Rally.stop()
+	x.queue_free()
+	var y := _fresh()
+	src = Rally.use_synthetic("voyage_day")
+	src.set_process(false)
+	y.bridge.set_on(true)
+	y.bridge.rest_after = 15.0
+	_run(src, y, 20, 0)
+	Rally.ingest(_stale_line(src, 20.0, false))
+	_run(null, y, 60, 20)
+	_check(not y.voyage.resting() and not y.bridge.queue.quiet, "stale, every team reads as idle: no rest begins")
+	y.bridge.set_on(false)
+	Rally.stop()
+	y.queue_free()

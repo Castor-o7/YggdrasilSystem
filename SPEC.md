@@ -319,8 +319,27 @@ rally opening is the gate (cast off first from a berth); a cockpit started
 mid-rally takes the first state line as the standing and opens a cruise
 leg instead; a landing is a warp; the operator needed is the squall, then
 ether held; the need cleared lets the hold go; the close is the arrival,
-moored. It never touches the drive itself. `tools/bridge_probe.tscn` plays
+moored. It never shifts the drive itself. `tools/bridge_probe.tscn` plays
 the synthetic `voyage` rally through it, from the start and mid-rally.
+
+The crew sets the pace (D6, YGG-31): in rally mode the drive's cruise
+throttle is the number of teams running a job (`Rally.running_count`,
+`crew_changed`), a quarter for each, full at four (`Drive.CREW_FULL`),
+not workspace CPU; `Drive.set_crew(-1)` hands it back when rally mode ends.
+While Marshal or the service is failing, the crew is stale (Rally keeps the
+last known `running`): the pace holds, and the first good read sets it.
+
+The crew's quiet (YGG-32): with the rally open, no team running and no
+activity (`Rally.last_activity`, a landing, a backlog of landings) for
+`rest_after` (300 s; `-- --rest-after=N`), the ship rests: Voyage's
+`rest`, idle with the engine off, not berthed, no stirs, so it costs what
+the plain cockpit's drift costs. The first job (or a landing) wakes it into
+cruise, the engine catching. It ranks below the close (the arrival, then
+moored), the open and the operator's need (the squall, then the hold), and
+a need let go into a quiet crew goes straight back to the rest. Tilde
+leaves it alone. On stale data the ship neither enters nor leaves it. The
+bridge probe and `tools/rally_sim.tscn` play the synthetic `voyage_day`
+through it: gate at 5 s, rest at 50 s, awake at 75 s, arrival at 110 s.
 
 The pilot's helm (YGG-20): a gear key turns Voyage off, and with it the
 bridge's say; the bridge still listens, so the queue knows what the rally

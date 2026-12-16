@@ -32,8 +32,8 @@ extends RefCounted
 ## past its window (set_quiet). With the rally open and nothing else to
 ## say, the ship rests (idle, engine off) and wakes into cruise when the
 ## quiet ends. Below the close, the open and the need, which rest the
-## ship their own ways (berth, hold); landings wait out a rest, since the
-## first job wakes it anyway. Nothing is owed for it: quiet is a standing,
+## ship their own ways (berth, hold); landings wait out a rest (the
+## bridge counts a landing as work, so the rest ends first). Nothing is owed for it: quiet is a standing,
 ## read against Voyage's resting() each time, like holding.
 
 const WARP_COOLDOWN := 600.0
