@@ -673,6 +673,8 @@ func _draw_crown() -> void:
 	var placed := _place_labels()
 	var yielded: Dictionary = placed[0]
 	var nudged: Dictionary = placed[1]
+	var flipped: Dictionary = placed[2]
+	var plated: Dictionary = placed[3]
 	_quiet.clear()
 	for entry in _laid:
 		var b: Branch = entry[1]
@@ -741,12 +743,16 @@ func _draw_crown() -> void:
 		# nearer names are a little larger; lifted, brighter.
 		if yielded.has(app.id):
 			continue
-		var lab: Dictionary = _label(entry)
+		var lab: Dictionary = _label(entry, flipped.has(app.id))
 		if nudged.has(app.id):
 			lab.at += nudged[app.id]
 			lab.sub_at += nudged[app.id]
 			lab.rect.position += nudged[app.id]
 		_quiet.append(lab.rect)
+		# Nowhere clear of the branches (YGG-53): the caption stands on a
+		# dark plate, so a line behind it doesn't run through the words.
+		if plated.has(app.id):
+			c.draw_rect(lab.rect.grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * b.life))
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A claim with no session is a warning, never too faint to read
 		# (YGG-48): far or near, it reads alike.
@@ -760,6 +766,63 @@ func _draw_crown() -> void:
 		if not lab.sub.is_empty():
 			var sub_col := Palette.color("caution") if _sessionless(app) else light
 			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75))
+
+
+## A branch's twig ends on screen, as the crown draws them: the app's
+## windows (in rally mode its sessions) fanned about the tip.
+func _twig_ends(entry: Array) -> PackedVector2Array:
+	var b: Branch = entry[1]
+	var pts3: Array[Vector3] = entry[3]
+	var out := PackedVector2Array()
+	var tip3: Vector3 = pts3[-1]
+	var d3 := (pts3[-1] - pts3[-2]).normalized()
+	var side := d3.cross(UP)
+	side = Vector3.RIGHT if side.length() < 0.001 else side.normalized()
+	var fan_axis := (side.cross(d3).normalized() * cos(TWIG_ROLL) + side * sin(TWIG_ROLL)).normalized()
+	var count := b.twigs.size()
+	for j in count:
+		var g: float = b.twigs[j]
+		if g <= 0.0:
+			continue
+		var t := 0.5 if count == 1 else float(j) / float(count - 1)
+		var a := (t - 0.5) * TWIG_FAN
+		out.append(_project(tip3 + (d3 * cos(a) + fan_axis * sin(a)).normalized() * TWIG_LEN * g))
+	return out
+
+
+## Every visible line of the crown, as [a, b] pairs: each grown branch's
+## bough and its twigs (YGG-53: a caption keeps off them).
+func _crown_segments() -> Array:
+	var out := []
+	for entry in _laid:
+		if entry[1].growth < 1.0:
+			continue
+		var pts: PackedVector2Array = entry[4]
+		for i in range(pts.size() - 1):
+			out.append([pts[i], pts[i + 1]])
+		for e in _twig_ends(entry):
+			out.append([pts[-1], e])
+	return out
+
+
+static func _seg_hits_rect(a: Vector2, b: Vector2, r: Rect2) -> bool:
+	if maxf(a.x, b.x) < r.position.x or minf(a.x, b.x) > r.end.x \
+			or maxf(a.y, b.y) < r.position.y or minf(a.y, b.y) > r.end.y:
+		return false
+	if r.has_point(a) or r.has_point(b):
+		return true
+	var c := [r.position, Vector2(r.end.x, r.position.y), r.end, Vector2(r.position.x, r.end.y)]
+	for i in 4:
+		if Geometry2D.segment_intersects_segment(a, b, c[i], c[(i + 1) % 4]) != null:
+			return true
+	return false
+
+
+static func _crosses(rect: Rect2, segs: Array) -> bool:
+	for s in segs:
+		if _seg_hits_rect(s[0], s[1], rect):
+			return true
+	return false
 
 
 ## The captions as last drawn, in the crown's coordinates (YGG-51).
@@ -788,7 +851,7 @@ func quiet_rects() -> Array[Rect2]:
 ## name sits just above the end's line, the second line just below it, and
 ## both align on the side facing the node.
 const LABEL_GAP := 7.0
-func _label(entry: Array) -> Dictionary:
+func _label(entry: Array, flip := false) -> Dictionary:
 	var b: Branch = entry[1]
 	var app = entry[2]
 	var pts: PackedVector2Array = entry[4]
@@ -807,7 +870,7 @@ func _label(entry: Array) -> Dictionary:
 	var end := tip + d2 * TWIG_LEN * k * reach
 	# A fan of twigs spreads sideways: the name clears its outer twig.
 	var spread := TWIG_LEN * k * reach * sin(TWIG_FAN * 0.5) if b.twigs.size() > 1 else 0.0
-	var right := d2.x >= 0.0
+	var right := (d2.x >= 0.0) != flip
 	var x := end.x + (LABEL_GAP + spread) * (1.0 if right else -1.0)
 	var at := Vector2(x if right else x - w, end.y - 2.0)
 	var sub_at := Vector2(x if right else x - sub_w, end.y + sub_px + 2.0)
@@ -824,19 +887,27 @@ func _yielded_labels() -> Dictionary:
 	return _place_labels()[0]
 
 
-## Where each name goes in rally mode: [hidden, nudged], ids to true and
-## ids to an offset. Names are placed nearest and live first. One that
-## would sit over a name already placed moves up or down by its own height
-## until it is clear, up to NUDGES steps either way: a live team's name is
-## never hidden for want of room, since nothing on screen goes unexplained.
-## A ghost's name only gives way: it is a memory, and moving it would put
-## it beside a branch not its own.
+## Where each name goes in rally mode: [hidden, nudged, flipped, plated],
+## ids to true (nudged: ids to an offset). Names are placed nearest and live
+## first. A live name tries its own side first, then moved up or down by its
+## own height, up to NUDGES steps either way, then the same on the other
+## side of its end (YGG-53). It takes the first place clear of the names
+## already placed and of every line of the crown; if none is clear of the
+## lines, the first clear of the names, on a dark plate. A live team's name
+## is never hidden for want of room, since nothing on screen goes
+## unexplained. A ghost's name only gives way: it is a memory, and moving
+## it would put it beside a branch not its own; crossed, it gets a plate.
 const NUDGES := 3
+const PLATE_PAD := 3.0
+const PLATE_ALPHA := 0.85
 func _place_labels() -> Array:
 	var out := {}
 	var nudged := {}
+	var flipped := {}
+	var plated := {}
 	if not _rally:
-		return [out, nudged]
+		return [out, nudged, flipped, plated]
+	var segs := _crown_segments()
 	var shown: Array = []   # [rank, rect, id], drawn ones
 	var ranked: Array = []
 	for entry in _laid:
@@ -844,28 +915,50 @@ func _place_labels() -> Array:
 		if b.growth < 1.0:
 			continue
 		var app = entry[2]
-		ranked.append([(2.0 if _shown_alive(app) else 0.0) + float(entry[5]), _label(entry).rect.grow(2.0), app.id])
+		ranked.append([(2.0 if _shown_alive(app) else 0.0) + float(entry[5]), entry, app.id])
 	ranked.sort_custom(func(p, q): return p[0] > q[0])
 	for r in ranked:
 		var app = source.apps.get(r[2])
+		var live := _shown_alive(app)
 		var steps: Array = [0.0]
-		if _shown_alive(app):
+		if live:
 			for i in range(1, NUDGES + 1):
 				steps.append(-float(i))
 				steps.append(float(i))
+		var sides := [false, true] if live else [false]
+		var fallback := []   # [rect, offset, flip]: clear of names, not of lines
 		var placed := false
-		for st in steps:
-			var off := Vector2(0.0, st * r[1].size.y)
-			var rect: Rect2 = Rect2(r[1].position + off, r[1].size)
-			if not _overlaps(rect, shown):
-				shown.append([r[0], rect, r[2]])
-				if st != 0.0:
-					nudged[r[2]] = off
+		for flip in sides:
+			var base: Rect2 = _label(r[1], flip).rect
+			for st in steps:
+				var off := Vector2(0.0, st * base.size.y)
+				var rect := Rect2(base.position + off, base.size)
+				if _overlaps(rect.grow(2.0), shown):
+					continue
+				if _crosses(rect.grow(1.0), segs):
+					if fallback.is_empty():
+						fallback = [rect, off, flip]
+					continue
+				_settle_label(r, rect, off, flip, shown, nudged, flipped)
 				placed = true
 				break
+			if placed:
+				break
+		if not placed and not fallback.is_empty():
+			_settle_label(r, fallback[0], fallback[1], fallback[2], shown, nudged, flipped)
+			plated[r[2]] = true
+			placed = true
 		if not placed:
 			out[r[2]] = true
-	return [out, nudged]
+	return [out, nudged, flipped, plated]
+
+
+func _settle_label(r: Array, rect: Rect2, off: Vector2, flip: bool, shown: Array, nudged: Dictionary, flipped: Dictionary) -> void:
+	shown.append([r[0], rect.grow(2.0), r[2]])
+	if off != Vector2.ZERO:
+		nudged[r[2]] = off
+	if flip:
+		flipped[r[2]] = true
 
 
 static func _overlaps(rect: Rect2, shown: Array) -> bool:

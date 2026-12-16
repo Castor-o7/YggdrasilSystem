@@ -8,7 +8,8 @@ extends Node
 
 const TREE := preload("res://scenes/void/tree.gd")
 const ETHER := preload("res://scenes/void/ether.gd")
-const BEAD := 0.08   # bough.gdshader: no sap below this heat
+const BEAD := 0.08
+const LIVE_TEAMS := '[{"name": "soaring-oasis", "story": "RAL-207", "session": {"count": 1, "working": 1, "names": ["soaring-oasis"]}}, {"name": "rugged-gull", "session": {"count": 1, "working": 1, "names": ["rugged-gull"]}}, {"name": "jade-blenny", "story": "RAL-208", "session": {"count": 1, "working": 1, "names": ["jade-blenny"]}}, {"name": "chipper-chipmunk", "stall": "out_of_work", "session": {"count": 1, "working": 1, "names": ["chipper-chipmunk"]}}, {"name": "sparkling-pronghorn", "stall": "out_of_work", "session": {"count": 1, "working": 0, "names": ["sparkling-pronghorn"]}}, {"name": "cobalt-bream", "story": "RAL-144", "session": {"count": 0, "working": 0, "names": []}}, {"name": "sunlit-hornet", "story": "RAL-200", "stall": "cant_be_woken_with_claim", "resting": true, "session": {"count": 1, "working": 0, "names": ["sunlit-hornet"]}}]'   # bough.gdshader: no sap below this heat
 
 var _failed := 0
 var _checks := 0
@@ -278,6 +279,23 @@ func _ready() -> void:
 		and Rally.stall_words("out_of_work") == "NO WORK LEFT" and Rally.stall_words("missed_check_in") == "NO CHECK-IN"
 		and Rally.stall_words("declared_blocked") == "BLOCKED" and Rally.stall_words("new_row") == "NEW ROW")
 
+	# YGG-53: the live crown of 2026-12-16 16:20, where branches ran
+	# through captions (sunlit-hornet's through SPARKLING-PRONGHORN).
+	Rally.stop()
+	Rally.apps.clear()
+	tree.set_source(Workspace, false)
+	Rally.use_synthetic("calm")
+	tree.set_source(Rally, true)
+	var teams: Array = JSON.parse_string(LIVE_TEAMS)
+	for t in teams:
+		t["claim_since_ms"] = 1 if t.has("story") else 0
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true}, "teams": teams})
+	_settle(tree, 140)
+	tree._lay_out()
+	var res := _captions_clear(tree)
+	_check("no caption is crossed by a line of the crown, unless on a plate (%s)" % [res[1]], res[0])
+	_check("some caption moved or stood on a plate to get there", int(res[2]) > 0)
+
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
 
@@ -327,6 +345,25 @@ func _captions_tight(tree: Node2D) -> bool:
 			print("  caption of %s: %.1f px from its end (limit %.1f), on its stem %s" % [entry[2].id, gap, limit, on_stem])
 			ok = false
 	return ok
+
+
+## Every caption as drawn (placed: nudged, flipped): [none crossed by a
+## line of the crown unless on a plate, the crossed ones, how many moved or
+## plated].
+func _captions_clear(tree: Node2D) -> Array:
+	var placed: Array = tree._place_labels()
+	var segs: Array = tree._crown_segments()
+	var bad := []
+	for entry in tree._laid:
+		var id: String = entry[2].id
+		if entry[1].growth < 1.0 or placed[0].has(id):
+			continue
+		var r: Rect2 = tree._label(entry, placed[2].has(id)).rect
+		r.position += placed[1].get(id, Vector2.ZERO)
+		if tree._crosses(r, segs) and not placed[3].has(id):
+			bad.append(id)
+	var moved: int = placed[1].size() + placed[2].size() + placed[3].size()
+	return [bad.is_empty(), bad, moved]
 
 
 func _settle(tree: Node2D, n: int) -> void:
