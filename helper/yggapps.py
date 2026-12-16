@@ -96,13 +96,81 @@ def die(msg: str, code: int) -> None:
 # --- Watchdog ----------------------------------------------------------------
 
 def unload_script() -> None:
-	"""Ask KWin to drop our script. Safe to call twice (returns false then)."""
+	"""Ask KWin to drop our script and any filler of ours left over (see
+	run_ours). Safe to call twice (KWin answers false then)."""
 	try:
 		import dbus
 		k = dbus.SessionBus(private=True).get_object("org.kde.KWin", "/Scripting")
-		k.get_dbus_method("unloadScript", "org.kde.kwin.Scripting")(PLUGIN)
+		unload = k.get_dbus_method("unloadScript", "org.kde.kwin.Scripting")
+		unload(PLUGIN)
+		for n in range(KWIN_TRIES):
+			unload(filler_name(PLUGIN, n))
 	except Exception:
 		pass
+
+
+# --- KWin: run ours, only ours (YGG-41) -----------------------------------------
+#
+# KWin 6.8 gives a loaded script the id of its place in the count, so after
+# an unload out of order loadScript can hand back the id of a script still
+# loaded: /Scripting/Script<id> is then that other script's, run() on it
+# starts the wrong one, and ours never starts (the tree went empty on
+# 2026-12-16). Scripting.start() would start every loaded script not yet
+# running, other programs' stuck ones on Josh's desk with it, so it is never
+# called. Instead the paths are read before each load; an id that already
+# had one is unloaded and a filler (a script never run) is loaded to push
+# the count past it, until ours comes back fresh. The fillers go once ours
+# runs. helper/kwin_id_check.py reproduces the collision.
+
+KWIN_TRIES = 8             # loads before giving up on a fresh id
+KWIN_VERIFY_SECS = 5.0     # our script's first Update must come by then
+
+
+class KWinCollision(RuntimeError):
+	pass
+
+
+def filler_name(plugin: str, n: int) -> str:
+	return "%s_filler%d" % (plugin, n)
+
+
+def kwin_paths(bus) -> set:
+	"""The ids of every /Scripting/Script<id> KWin has now."""
+	xml = bus.get_object("org.kde.KWin", "/Scripting").get_dbus_method(
+		"Introspect", "org.freedesktop.DBus.Introspectable")()
+	return {int(m) for m in re.findall(r'<node name="Script(\d+)"', str(xml))}
+
+
+def run_ours(bus, js_path: str, plugin: str, filler_js: str, log) -> int:
+	"""Load js_path as plugin under an id no other script has, run it and
+	return the id. Raises KWinCollision after KWIN_TRIES loads."""
+	k = bus.get_object("org.kde.KWin", "/Scripting")
+	load = k.get_dbus_method("loadScript", "org.kde.kwin.Scripting")
+	unload = k.get_dbus_method("unloadScript", "org.kde.kwin.Scripting")
+	fillers = []
+	try:
+		# A script of this name can only be a leftover from a dead process
+		# that had our pid (helper and watchdog both killed); drop it first,
+		# or loadScript refuses the name.
+		unload(plugin)
+		for n in range(KWIN_TRIES):
+			taken = kwin_paths(bus)
+			sid = int(load(js_path, plugin, signature="ss"))
+			if sid < 0:
+				raise RuntimeError("loadScript returned %d" % sid)
+			if sid not in taken:
+				log("KWin script %s is Script%d (try %d)" % (plugin, sid, n + 1))
+				bus.get_object("org.kde.KWin", "/Scripting/Script%d" % sid).get_dbus_method("run", "org.kde.kwin.Script")()
+				return sid
+			unload(plugin)
+			fid = int(load(filler_js, filler_name(plugin, n), signature="ss"))
+			fillers.append(filler_name(plugin, n))
+			log("KWin gave %s the id %d, already another script's (%s); unloaded it, filler %d took id %d" % (
+				plugin, sid, ",".join(str(i) for i in sorted(taken)), n, fid))
+		raise KWinCollision("KWin script id collision, gave up after %d" % KWIN_TRIES)
+	finally:
+		for f in fillers:
+			unload(f)
 
 
 def fork_watchdog(js_path: str) -> None:
@@ -784,22 +852,24 @@ def emit(line: str) -> None:
 
 _loop = None
 _js_path = ""
+_filler_path = ""
 
 
 def quit_now(code: int) -> None:
 	"""Unload the KWin script and go. os._exit, not sys.exit: a flush of a
 	closed stdout at interpreter shutdown would only raise again."""
 	unload_script()
-	try:
-		if _js_path:
-			os.unlink(_js_path)
-	except OSError:
-		pass
+	for path in (_js_path, _filler_path):
+		try:
+			if path:
+				os.unlink(path)
+		except OSError:
+			pass
 	os._exit(code)
 
 
 def main() -> None:
-	global _loop, _js_path, snap
+	global _loop, _js_path, _filler_path, snap
 	try:
 		import dbus
 		import dbus.service
@@ -815,6 +885,9 @@ def main() -> None:
 	fd, _js_path = tempfile.mkstemp(prefix=PLUGIN + "_", suffix=".js", dir=runtime)
 	with os.fdopen(fd, "w") as f:
 		f.write(KWIN_JS.replace("@SERVICE@", BUS_NAME).replace("@PATH@", OBJ_PATH).replace("@IFACE@", IFACE))
+	fd, _filler_path = tempfile.mkstemp(prefix=PLUGIN + "_filler_", suffix=".js", dir=runtime)
+	with os.fdopen(fd, "w") as f:
+		f.write("// yggapps: a filler, never run (see run_ours)\n")
 	fork_watchdog(_js_path)
 
 	DBusGMainLoop(set_as_default=True)
@@ -842,6 +915,8 @@ def main() -> None:
 			emit(line)
 		return False
 
+	answered = {"yes": False}
+
 	class Receiver(dbus.service.Object):
 		@dbus.service.method(IFACE, in_signature="s", out_signature="")
 		def Update(self, payload):
@@ -850,6 +925,10 @@ def main() -> None:
 				snap = json.loads(str(payload))
 			except ValueError:
 				return
+			if not answered["yes"]:
+				answered["yes"] = True
+				if not once:
+					emit(json.dumps({"kwin": "answered"}))
 			if win_state["pending"]:
 				return
 			wait = 1.0 / WIN_HZ - (time.monotonic() - win_state["last"])
@@ -870,18 +949,44 @@ def main() -> None:
 	for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
 		signal_add(GLib.PRIORITY_HIGH, s, lambda *_: quit_now(0) or False)
 
-	try:
-		# A script of this name can only be a leftover from a dead process
-		# that had our pid (helper and watchdog both killed); drop it first,
-		# or loadScript refuses the name.
-		scripting.get_dbus_method("unloadScript", "org.kde.kwin.Scripting")(PLUGIN)
-		sid = int(scripting.get_dbus_method("loadScript", "org.kde.kwin.Scripting")(_js_path, PLUGIN, signature="ss"))
-		if sid < 0:
-			raise RuntimeError("loadScript returned %d" % sid)
-		bus.get_object("org.kde.KWin", "/Scripting/Script%d" % sid).get_dbus_method("run", "org.kde.kwin.Script")()
-	except Exception as e:
-		sys.stderr.write("yggapps: could not run the KWin script: %s\n" % e)
+	def log(msg: str) -> None:
+		sys.stderr.write("yggapps: %s\n" % msg)
+		sys.stderr.flush()
+
+	def fault(msg: str) -> None:
+		# The cockpit shows it (Workspace: the register's caution band).
+		log(msg)
+		if not once:
+			emit(json.dumps({"fault": msg}))
 		quit_now(2)
+
+	def start_script() -> None:
+		try:
+			run_ours(bus, _js_path, PLUGIN, _filler_path, log)
+		except KWinCollision as e:
+			fault(str(e))
+		except Exception as e:
+			fault("could not run the KWin script: %s" % e)
+
+	start_script()
+
+	# The backstop: no first Update by KWIN_VERIFY_SECS, the script is
+	# unloaded and run again once; a second silence gives up, loudly.
+	verify = {"redone": False}
+
+	def check_answered() -> bool:
+		if answered["yes"]:
+			return False
+		if verify["redone"]:
+			fault("KWin never answered our script, twice in %d s" % int(2 * KWIN_VERIFY_SECS))
+			return False
+		verify["redone"] = True
+		log("KWin did not answer %s in %d s; unloading it and running it again" % (PLUGIN, int(KWIN_VERIFY_SECS)))
+		scripting.get_dbus_method("unloadScript", "org.kde.kwin.Scripting")(PLUGIN)
+		start_script()
+		return True
+
+	GLib.timeout_add(int(KWIN_VERIFY_SECS * 1000), check_answered)
 
 	# The cockpit's death, polled rather than PR_SET_PDEATHSIG, which fires
 	# when the thread that spawned us ends, not the process.
@@ -899,7 +1004,6 @@ def main() -> None:
 			GLib.timeout_add(250, lambda: (emit(sample()), quit_now(0)))
 			return False
 		GLib.timeout_add(10, first)
-		GLib.timeout_add(5000, lambda: (sys.stderr.write("yggapps: KWin never answered\n"), quit_now(2)))
 	else:
 		# A sample that fails is skipped, not the last: GLib drops a source
 		# whose callback raises, and the helper would live on with the tree

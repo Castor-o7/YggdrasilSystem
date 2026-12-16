@@ -611,8 +611,18 @@ static func borders(bare: bool) -> bool:
 	return true
 
 
+const KWIN_TRIES := 8
+
+
 ## Loads and runs `js` as `plugin`, first unloading any copy left over
 ## (KWin will not load a name twice). True when KWin answered every step.
+## Only ours is ever run (YGG-41): KWin 6.8 can hand a new script the id of
+## one still loaded, after an unload out of order, and run() on that path
+## starts the other script while ours never starts. So the paths are read
+## before each load, and an id that already had one is unloaded and pushed
+## past with a filler (a script never run), as helper/yggapps.py's run_ours
+## does; Scripting.start() would start every stuck script on the desk, other
+## programs' too, and is never called.
 static func _kwin_run(js: String, plugin: String) -> bool:
 	var ok := _kwin_unload(plugin)
 	var path := ProjectSettings.globalize_path("user://%s.js" % plugin)
@@ -622,12 +632,53 @@ static func _kwin_run(js: String, plugin: String) -> bool:
 		return false
 	f.store_string(js)
 	f.close()
-	var id := _qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, plugin], WRITE_SECS)
-	if not id.is_valid_int() or int(id) < 0:
-		push_warning("KWin would not load %s (%s)" % [plugin, id])
+	var filler := ProjectSettings.globalize_path("user://kwin_filler.js")
+	var fillers: Array[String] = []
+	var id := ""
+	for n in KWIN_TRIES:
+		var taken := _kwin_paths()
+		id = _qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", path, plugin], WRITE_SECS)
+		if not id.is_valid_int() or int(id) < 0:
+			push_warning("KWin would not load %s (%s)" % [plugin, id])
+			_kwin_drop(fillers)
+			return false
+		if not taken.has(int(id)):
+			print("desk: KWin script %s is Script%s (try %d)" % [plugin, id, n + 1])
+			break
+		_kwin_unload(plugin)
+		if fillers.is_empty():
+			var ff := FileAccess.open(filler, FileAccess.WRITE)
+			if ff != null:
+				ff.store_string("// desk: a filler, never run (see _kwin_run)\n")
+				ff.close()
+		var fname := "%s_filler%d" % [plugin, n]
+		var fid := _qdbus(["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.loadScript", filler, fname], WRITE_SECS)
+		fillers.append(fname)
+		print("desk: KWin gave %s the id %s, already another script's (%s); unloaded it, filler %d took id %s" % [
+			plugin, id, str(taken).trim_prefix("[").trim_suffix("]"), n, fid])
+		id = ""
+	if id.is_empty():
+		push_warning("KWin script id collision, gave up after %d (%s)" % [KWIN_TRIES, plugin])
+		_kwin_drop(fillers)
 		return false
 	_qdbus(["org.kde.KWin", "/Scripting/Script" + id, "org.kde.kwin.Script.run"], WRITE_SECS)
+	_kwin_drop(fillers)
 	return ok and not _failed
+
+
+## The ids of every /Scripting/Script<id> KWin has now.
+static func _kwin_paths() -> Array[int]:
+	var out: Array[int] = []
+	var xml := _qdbus(["org.kde.KWin", "/Scripting", "org.freedesktop.DBus.Introspectable.Introspect"])
+	var re := RegEx.create_from_string("<node name=\"Script(\\d+)\"")
+	for m in re.search_all(xml):
+		out.append(int(m.get_string(1)))
+	return out
+
+
+static func _kwin_drop(fillers: Array[String]) -> void:
+	for fname in fillers:
+		_kwin_unload(fname)
 
 
 static func _kwin_loaded(plugin: String) -> bool:

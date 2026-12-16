@@ -78,10 +78,37 @@ UN
       NAME="ygg_close_$PID"
       JS=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/$NAME.XXXXXX.js")
       printf 'for (const w of workspace.windowList())\n\tif (w.pid === %s && w.normalWindow && !w.transient) w.closeWindow();\n' "$PID" > "$JS"
-      ID=$("$Q" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$JS" "$NAME" 2>/dev/null || echo -1)
-      case "$ID" in ''|-*|*[!0-9]*) ;; *)
-        "$Q" org.kde.KWin "/Scripting/Script$ID" org.kde.kwin.Script.run >/dev/null 2>&1 || true ;;
-      esac
+      # Only ours is ever run (YGG-41): KWin 6.8 can hand a new script the
+      # id of one still loaded, and run() on that path starts the other.
+      # An id that already had a path is unloaded and pushed past with a
+      # filler (never run), as yggapps.py's run_ours does; never
+      # Scripting.start(), which starts every stuck script on the desk.
+      paths() { "$Q" org.kde.KWin /Scripting org.freedesktop.DBus.Introspectable.Introspect 2>/dev/null |
+        sed -n 's/.*<node name="Script\([0-9]*\)".*/\1/p'; }
+      FILLER=$(mktemp "${XDG_RUNTIME_DIR:-/tmp}/${NAME}_filler.XXXXXX.js")
+      echo "// never run" > "$FILLER"
+      ID=-1; n=0
+      while [ $n -lt 8 ]; do
+        TAKEN=" $(paths | tr '\n' ' ') "
+        ID=$("$Q" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$JS" "$NAME" 2>/dev/null || echo -1)
+        case "$ID" in ''|-*|*[!0-9]*) ID=-1; break ;; esac
+        case "$TAKEN" in *" $ID "*) ;; *) break ;; esac
+        echo "close: KWin gave $NAME the id $ID, already another script's; loading a filler" >&2
+        "$Q" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "$NAME" >/dev/null 2>&1 || true
+        "$Q" org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$FILLER" "${NAME}_filler$n" >/dev/null 2>&1 || true
+        ID=-1; n=$((n + 1))
+      done
+      if [ "$ID" -ge 0 ]; then
+        "$Q" org.kde.KWin "/Scripting/Script$ID" org.kde.kwin.Script.run >/dev/null 2>&1 || true
+      else
+        echo "close: KWin script id collision, gave up after $n; the cockpit gets SIGTERM instead" >&2
+      fi
+      i=0
+      while [ $i -lt $n ]; do
+        "$Q" org.kde.KWin /Scripting org.kde.kwin.Scripting.unloadScript "${NAME}_filler$i" >/dev/null 2>&1 || true
+        i=$((i + 1))
+      done
+      rm -f "$FILLER"
       # Give zen a few seconds to unwind; systemd sends SIGTERM after.
       i=0
       while kill -0 "$PID" 2>/dev/null && [ $i -lt 80 ]; do

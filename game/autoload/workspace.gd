@@ -122,6 +122,10 @@ func _read_loop() -> void:
 	_on_closed.call_deferred()
 
 
+## The register's key for a helper that gave up on KWin.
+const FAULT_KEY := "workspace:kwin"
+
+
 func _on_line(line: String) -> void:
 	# A line the reader queued just before use_synthetic() stopped the
 	# helper must not bring the real apps back onto the scripted day.
@@ -140,6 +144,14 @@ func _on_line(line: String) -> void:
 		_ingest(d["apps"])
 	elif d.has("win"):
 		_ingest_windows(d["win"])
+	elif d.has("fault"):
+		# The helper gave up on KWin (YGG-41: a script id it could not get
+		# fresh, or a script that never answered) and is about to exit; the
+		# tree would only go empty, so the band says why.
+		print("Workspace: the helper says: %s" % d["fault"])
+		Register.propose(FAULT_KEY, Register.CAUTION, "the tree has no apps", str(d["fault"]))
+	elif d.has("kwin"):
+		Register.clear(FAULT_KEY)
 
 
 ## The fast path: on-screen rects by pid, sent whenever a window moves.

@@ -566,6 +566,25 @@ rects at 60 Hz and prints `{"win": {"<pid>": [[x,y,w,h]]}}` only when
 something moved, so the zen paint stays locked to a dragged window; the
 cockpit runs at 60 fps in zen for the same reason.
 
+On Linux the helper's KWin script is run only under an id no other
+script has (YGG-41). KWin 6.8 numbers a loaded script by its place in
+the count, so after an unload out of order a new script can be handed
+the id of one still loaded: run() on `/Scripting/Script<id>` then starts
+that other script and ours never starts. That emptied Josh's tree on
+2026-12-16, and the close in tools/launch_agent.sh would have run his
+Script4. The paths are read before each load; an id that already had
+one is unloaded and pushed past with a filler, a script never run,
+until it comes back fresh (8 tries), and the fillers go once ours runs.
+`Scripting.start()` is never called: it starts every stuck script on the
+desk, other programs' too. desk.gd's `_kwin_run` and the close do the
+same. The helper then waits 5 s for its script's first Update: silence
+unloads and runs it once more, and a second silence, or no fresh id,
+prints `{"fault": why}` and exits. Workspace puts that on the caution
+band ("the tree has no apps"), and `{"kwin": "answered"}` from the next
+helper clears it. `helper/kwin_id_check.py` and
+`tools/kwin_run_probe.tscn` reproduce the collision with throwaway
+scripts and check the fix; neither runs anything that is not its own.
+
 ## The rally feed
 
 The rally bridge (docs/rally-bridge/) reads a running rally through one
