@@ -197,10 +197,7 @@ def fork_watchdog(js_path: str) -> None:
 		while os.read(r, 64):
 			pass
 		unload_script()
-		try:
-			os.unlink(js_path)
-		except OSError:
-			pass
+		remove_files([js_path, _filler_path])
 		if guard_dir and unzen_argv:
 			zen_guard()
 	finally:
@@ -852,19 +849,74 @@ def emit(line: str) -> None:
 
 _loop = None
 _js_path = ""
-_filler_path = ""
+_filler_path = ""         # set only while run_ours may load fillers
+
+
+# --- Our files in the runtime dir (YGG-57) -------------------------------------
+#
+# KWin reads a script from a file, so each run writes yggapps_<pid>_*.js into
+# XDG_RUNTIME_DIR. The filler exists only while run_ours may load it; the
+# script goes when we quit or the watchdog sees us die; and at start, files
+# left by a pid that is no longer running (a crash before either) are swept.
+
+_OURS = re.compile(r"^yggapps_(\d+)_.*\.js$")
+
+
+def remove_files(paths) -> None:
+	for path in paths:
+		try:
+			if path:
+				os.unlink(path)
+		except OSError:
+			pass
+
+
+def pid_alive(pid: int) -> bool:
+	try:
+		os.kill(pid, 0)
+	except ProcessLookupError:
+		return False
+	except PermissionError:
+		return True
+	return True
+
+
+def sweep_stale(runtime: str, me: int) -> list:
+	"""Remove yggapps_<pid>_*.js files in runtime whose pid is not running.
+	Returns the names removed."""
+	gone = []
+	try:
+		names = os.listdir(runtime)
+	except OSError:
+		return gone
+	for name in names:
+		m = _OURS.match(name)
+		if not m:
+			continue
+		pid = int(m.group(1))
+		if pid == me or pid_alive(pid):
+			continue
+		try:
+			os.unlink(os.path.join(runtime, name))
+			gone.append(name)
+		except OSError:
+			pass
+	return gone
+
+
+def write_filler(runtime: str) -> str:
+	"""The filler script run_ours loads to push KWin's count (never run)."""
+	fd, path = tempfile.mkstemp(prefix=PLUGIN + "_filler_", suffix=".js", dir=runtime)
+	with os.fdopen(fd, "w") as f:
+		f.write("// yggapps: a filler, never run (see run_ours)\n")
+	return path
 
 
 def quit_now(code: int) -> None:
 	"""Unload the KWin script and go. os._exit, not sys.exit: a flush of a
 	closed stdout at interpreter shutdown would only raise again."""
 	unload_script()
-	for path in (_js_path, _filler_path):
-		try:
-			if path:
-				os.unlink(path)
-		except OSError:
-			pass
+	remove_files([_js_path, _filler_path])
 	os._exit(code)
 
 
@@ -882,12 +934,10 @@ def main() -> None:
 	runtime = os.environ.get("XDG_RUNTIME_DIR", "")
 	if not os.path.isdir(runtime):
 		runtime = tempfile.gettempdir()
+	sweep_stale(runtime, os.getpid())
 	fd, _js_path = tempfile.mkstemp(prefix=PLUGIN + "_", suffix=".js", dir=runtime)
 	with os.fdopen(fd, "w") as f:
 		f.write(KWIN_JS.replace("@SERVICE@", BUS_NAME).replace("@PATH@", OBJ_PATH).replace("@IFACE@", IFACE))
-	fd, _filler_path = tempfile.mkstemp(prefix=PLUGIN + "_filler_", suffix=".js", dir=runtime)
-	with os.fdopen(fd, "w") as f:
-		f.write("// yggapps: a filler, never run (see run_ours)\n")
 	fork_watchdog(_js_path)
 
 	DBusGMainLoop(set_as_default=True)
@@ -961,12 +1011,19 @@ def main() -> None:
 		quit_now(2)
 
 	def start_script() -> None:
+		global _filler_path
+		# The filler file lives only as long as run_ours: every filler it
+		# loads is unloaded before it returns (YGG-57).
+		_filler_path = write_filler(runtime)
 		try:
 			run_ours(bus, _js_path, PLUGIN, _filler_path, log)
 		except KWinCollision as e:
 			fault(str(e))
 		except Exception as e:
 			fault("could not run the KWin script: %s" % e)
+		finally:
+			remove_files([_filler_path])
+			_filler_path = ""
 
 	start_script()
 
