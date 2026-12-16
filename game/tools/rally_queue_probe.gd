@@ -59,6 +59,19 @@ func _open_and_close() -> void:
 	var r := RallyQueue.new()
 	r.adopt(true, false)
 	_check(r.idle() and r.rally_open, "adopting an open rally owes no gate")
+	var h := RallyQueue.new()
+	h.adopt(true, true)
+	var hm := h.next(0.0, false, false)
+	_check(hm.get("hold", false) and _gear(hm) == h.ETHER, "adopting an open rally with the operator needed: the hold, no squall (%s)" % h.describe())
+	h.taken(hm, 0.0)
+	_check(h.next(1.0, false, true).is_empty(), "and holding, nothing more")
+	var hb := RallyQueue.new()
+	hb.adopt(true, true)
+	hb.backlog({"counts": {"landed": 0, "rally_opened": 0, "rally_closed": 0}, "need": {"was": true, "now": false}})
+	_check(hb.next(0.0, false, false).is_empty(), "adopted need cleared in a gap before the hold: nothing owed (%s)" % hb.describe())
+	var hc := RallyQueue.new()
+	hc.adopt(false, true)
+	_check(hc.idle(), "a need with no rally open: no hold")
 
 
 func _landings() -> void:

@@ -127,6 +127,9 @@ func _old_questions() -> void:
 	Rally.ingest(line)
 	w.bridge.set_on(true)
 	_check(w.bridge.queue.need, "one urgent among them: the operator is needed")
+	var joined := _run(null, w, 5, 0)
+	_check(w.voyage.holding() and w.drive.gear == w.drive.ETHER and joined.filter(func(x): return x[1] in ["squall", "cruise"]).is_empty(),
+		"joined with the operator needed: straight to the ether hold, no squall, no cruise leg (%s)" % [joined])
 	w.bridge.set_on(false)
 	Rally.stop()
 	w.queue_free()

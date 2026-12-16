@@ -109,7 +109,10 @@ func offer(kind: String, data: Dictionary) -> void:
 
 
 ## What the rally already is when the bridge first reads it (a cockpit
-## started mid-rally): known, but owed no gate.
+## started mid-rally): known, but owed no gate. A need already standing in
+## an open rally is owed its hold, without the squall: its onset was missed,
+## as when the helm comes back (catch_up). Found live 12-16: joined with the
+## operator needed, the ship flew its legs instead of holding ether.
 func adopt(open: bool, needed: bool) -> void:
 	rally_open = open
 	need = needed
@@ -117,6 +120,7 @@ func adopt(open: bool, needed: bool) -> void:
 	_close = false
 	_onset = false
 	_release = false
+	_hold = open and needed
 	_landed = 0
 
 
@@ -148,6 +152,7 @@ func backlog(data: Dictionary) -> void:
 	rally_open = open
 	var was_need := need
 	need = now_need
+	_hold = _hold and now_need and open
 	_release = was_need and not now_need
 	if was_open and not open:
 		_close = true

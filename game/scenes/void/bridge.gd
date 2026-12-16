@@ -180,7 +180,8 @@ func _on_changed() -> void:
 	queue.adopt(open, need)
 	print("bridge: linked; the rally is %s%s" % ["open" if open else "not open",
 		", the operator needed" if need else ""])
-	if open and _voyage.on and not _voyage.moored() and not _voyage.busy():
+	# Joined with the operator needed: the queue owes the hold, not a leg.
+	if open and not need and _voyage.on and not _voyage.moored() and not _voyage.busy():
 		if _voyage.request(_drive.CRUISE, "the rally is under way"):
 			queue.taken({"gear": _drive.CRUISE}, clock)
 
