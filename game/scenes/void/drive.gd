@@ -137,6 +137,9 @@ const WARP_LEAN := deg_to_rad(45.0)
 ## Cruise opens up to this much faster under a full core of workspace CPU.
 ## Idle has the engine off and ignores the workspace.
 const CRUISE_THROTTLE := 0.35
+## In rally mode the throttle is the crew, not the workspace (D6, YGG-31):
+## each team running a job opens cruise by a share, full at this many.
+const CREW_FULL := 4
 ## The engine catching: opening from idle, the drive overshoots cruise by
 ## this much for CATCH seconds, then settles. Inertia, so pressing 2 is
 ## a moment (Trev's playtest, 2026-09-10).
@@ -176,7 +179,10 @@ var _turn := TURN_RATE
 var _weave_side := 1
 var _weave_t := 0.0            # seconds until the next lean or shove
 var _frontmost := ""
-var _load := 0.0               # summed workspace CPU, fraction of one core
+var _load := 0.0               # the throttle, 0..1: workspace CPU or the crew
+## The rally's running teams, set by the bridge in rally mode; below 0 the
+## workspace's CPU is the throttle (set_crew).
+var _crew := -1
 var _rng := RandomNumberGenerator.new()
 
 
@@ -243,6 +249,25 @@ func _settle(to: int) -> void:
 	shifted.emit(gear)
 
 
+## Pace from the rally's crew (D6): n teams running a job, or -1 to give
+## the throttle back to the workspace's CPU. More running, a faster cruise.
+func set_crew(n: int) -> void:
+	_crew = n
+	if _crew >= 0:
+		_load = crew_load(_crew)
+	else:
+		_on_workspace()
+
+
+static func crew_load(n: int) -> float:
+	return clampf(float(n) / CREW_FULL, 0.0, 1.0)
+
+
+## The throttle, 0..1, as cruise reads it.
+func throttle() -> float:
+	return _load
+
+
 func _on_workspace() -> void:
 	var load := 0.0
 	var front := ""
@@ -250,7 +275,8 @@ func _on_workspace() -> void:
 		load += app.cpu
 		if app.active:
 			front = app.id
-	_load = clampf(load, 0.0, 1.0)
+	if _crew < 0:
+		_load = clampf(load, 0.0, 1.0)
 	# A new frontmost app is a course correction: the bow leans a little,
 	# by an angle that is the app's own, so the same app always means the
 	# same course and Finder never feels like Chrome.
