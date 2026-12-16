@@ -164,8 +164,9 @@ synthetic source. That matches `workspace.gd:199` and `:327`.
 3. **The Mac and Marshal.** See "Marshal's auth" above: auth exists but is off, and the running daemon is
    open on the LAN. Recommendation: the Mac shows rally state only until the daemon runs with one of the
    auth modes. Then the Mac reads the roster through a pairing (`--tls`) or a session (OIDC). Murph reads
-   over loopback in every case. **Still open for Josh:** which auth mode, and whether Marshal stays
-   LAN-bound at all.
+   over loopback in every case. **Josh, 12-16: upstream's OIDC**, not castor's `--tls` pairing. The
+   daemon's auth is the lamplighter's and Marshal's to turn on; the Mac then reads through an OIDC
+   session. Whether Marshal stays LAN-bound at all is still open.
 4. **The Lamplighter disc belongs to the lamplighter.** Its job is system health: daemons available,
    `/tmp` and disk not clogged, because a rally stalls without them. `yggrally` doesn't probe daemons
    itself. It passes the lamplighter's own report through as a `lamplighter` section once one exists.
