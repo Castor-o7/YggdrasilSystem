@@ -97,6 +97,10 @@ says so on screen, with its reason, in a few words. Idle cost gets benched befor
 **Where it lives (Josh, 12-16):** rally mode stays inside YggdrasilSystem, off by default (R or
 `--rally`); the plain cockpit must look and behave as before. NERViewer changes only for shared palette keys.
 
+### M7 — Why and how hard (voyage 0xE, Josh 12-16)
+The sap (how hard), the constellation (why), and honesty at scale, with no exposition: state by
+light, motion and shape, and words only on demand. See [06-why-and-how-hard.md](06-why-and-how-hard.md).
+
 ### Not in YGG
 - `marshal-shim roster --watch` (push instead of a 30 s spawn) belongs on Marshal's roadmap. *(01)*
 
