@@ -123,6 +123,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("frame_color", Palette.color("frame"))
 	_mat.set_shader_parameter("light_color", Palette.color("light"))
 	_mat.set_shader_parameter("gold_color", Palette.color("core"))
+	add_to_group("hud_quiet")
 	_crown = Node2D.new()
 	_crown.name = "Crown"
 	_crown.draw.connect(_draw_crown)
@@ -672,6 +673,7 @@ func _draw_crown() -> void:
 	var placed := _place_labels()
 	var yielded: Dictionary = placed[0]
 	var nudged: Dictionary = placed[1]
+	_quiet.clear()
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
@@ -743,6 +745,8 @@ func _draw_crown() -> void:
 		if nudged.has(app.id):
 			lab.at += nudged[app.id]
 			lab.sub_at += nudged[app.id]
+			lab.rect.position += nudged[app.id]
+		_quiet.append(lab.rect)
 		var label_alpha := (0.7 if bud else 0.3) * b.life * lerpf(0.6, 1.0, near)
 		# A claim with no session is a warning, never too faint to read
 		# (YGG-48): far or near, it reads alike.
@@ -756,6 +760,22 @@ func _draw_crown() -> void:
 		if not lab.sub.is_empty():
 			var sub_col := Palette.color("caution") if _sessionless(app) else light
 			c.draw_string(_font, lab.sub_at, lab.sub, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75))
+
+
+## The captions as last drawn, in the crown's coordinates (YGG-51).
+var _quiet: Array[Rect2] = []
+
+
+## Where the ether keeps quiet (YGG-51): each caption the crown last drew,
+## in canvas coordinates. None while the tree isn't shown.
+func quiet_rects() -> Array[Rect2]:
+	var out: Array[Rect2] = []
+	if not is_visible_in_tree() or modulate.a <= 0.01:
+		return out
+	var xf := _crown.get_global_transform_with_canvas()
+	for r in _quiet:
+		out.append(xf * r)
+	return out
 
 
 ## Where a branch's name goes, and in rally mode its second line: the

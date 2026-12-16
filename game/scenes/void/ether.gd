@@ -155,7 +155,9 @@ static func _fade(z: float) -> float:
 
 
 ## The hull's text stays clear (YGG-48): a current fades out as it nears
-## an instrument or its caption, so no ribbon runs through the words.
+## an instrument or its caption, so no ribbon runs through the words; the
+## tree's captions likewise (YGG-51). Each node in the hud_quiet group gives
+## its quiet_rects() in canvas coordinates.
 ## Known limit: the fade is taken at each of a ribbon's POINTS, so a long
 ## segment whose two ends both lie outside a rect can still clip its corner.
 const HUSH_MARGIN := 14.0
@@ -164,9 +166,9 @@ func _quiet_rects() -> Array[Rect2]:
 	var out: Array[Rect2] = []
 	var inv := get_global_transform_with_canvas().affine_inverse()
 	for n in get_tree().get_nodes_in_group("hud_quiet"):
-		var r: Rect2 = n.quiet_rect()
-		if r.has_area():
-			out.append((inv * r).grow(HUSH_MARGIN))
+		for r: Rect2 in n.quiet_rects():
+			if r.has_area():
+				out.append((inv * r).grow(HUSH_MARGIN))
 	return out
 
 

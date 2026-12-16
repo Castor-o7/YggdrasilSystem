@@ -93,12 +93,12 @@ const QUIET_GROUP := "hud_quiet"
 const CAPTION_DEPTH := 58.0   # the lines an instrument draws under its disc
 
 
-## Where the void should keep quiet, in canvas coordinates; empty while the
+## Where the void should keep quiet, in canvas coordinates; none while the
 ## block isn't shown.
-func quiet_rect() -> Rect2:
+func quiet_rects() -> Array[Rect2]:
 	if not is_visible_in_tree() or modulate.a <= 0.01:
-		return Rect2()
-	return get_global_transform_with_canvas() * Rect2(Vector2.ZERO, size + Vector2(0.0, CAPTION_DEPTH))
+		return []
+	return [get_global_transform_with_canvas() * Rect2(Vector2.ZERO, size + Vector2(0.0, CAPTION_DEPTH))]
 
 
 func _ready() -> void:

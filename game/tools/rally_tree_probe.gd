@@ -59,6 +59,23 @@ func _ready() -> void:
 		and ETHER._hush(Vector2(400, 50), [Rect2(0, 0, 100, 100)]) == 1.0
 		and ETHER._hush(Vector2(118, 50), [Rect2(0, 0, 100, 100)]) > 0.0
 		and ETHER._hush(Vector2(400, 50), [] as Array[Rect2]) == 1.0)
+	# YGG-51: the tree's captions are quiet rects too, as last drawn.
+	tree._crown.queue_redraw()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var quiet: Array[Rect2] = tree.quiet_rects()
+	var shown := 0
+	for entry in tree._laid:
+		if entry[1].growth >= 1.0 and not tree._yielded_labels().has(entry[2].id):
+			shown += 1
+	_check("every caption drawn is a quiet rect (%d of %d)" % [quiet.size(), shown], shown > 0 and quiet.size() == shown)
+	var hushed := true
+	for r in quiet:
+		hushed = hushed and ETHER._hush(r.get_center(), quiet) == 0.0
+	_check("and the ether is silent at each caption", hushed)
+	tree.visible = false
+	_check("a hidden tree asks for no quiet", tree.quiet_rects().is_empty())
+	tree.visible = true
 
 	# caution, 30 s in: vibrant-gull has dropped its claim and stalled.
 	src = _play(tree, "caution", 30.0)
