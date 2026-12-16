@@ -185,9 +185,11 @@ func _on_changed() -> void:
 			queue.taken({"gear": _drive.CRUISE}, clock)
 
 
-## Tell the queue when the crew's quiet begins and ends. Not on stale data.
+## Tell the queue when the crew's quiet begins and ends. Not on stale data,
+## and not while the rally is closed or the ship moored: there the quiet
+## means nothing, and the log stays clean (soaring-oasis's dry run).
 func _quiet() -> void:
-	if _crew_stale():
+	if _crew_stale() or not queue.rally_open or _voyage.moored():
 		return
 	var q := _idle_since >= 0.0 and clock - _idle_since >= rest_after
 	if q == queue.quiet:

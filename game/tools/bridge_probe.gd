@@ -264,6 +264,9 @@ func _crew_rest() -> void:
 	_check(_first(home, "idle") == -1 or _first(home, "arrival") < _first(home, "idle"),
 		"no rest before the close at 110 s (%s)" % [home])
 	_check(v.voyage.moored() and not v.voyage.resting(), "the close: moored, not resting")
+	var was: bool = v.bridge.queue.quiet
+	_run(src, v, 60, 200)
+	_check(v.bridge.queue.quiet == was, "moored after the close: no quiet transitions (%s)" % was)
 	v.bridge.set_on(false)
 	Rally.stop()
 	v.queue_free()
