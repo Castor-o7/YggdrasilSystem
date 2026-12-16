@@ -836,9 +836,9 @@ static func _overlaps(rect: Rect2, shown: Array) -> bool:
 
 ## A team's second line, uppercase as its name: the claim and how long it
 ## has held it; or the stall and how long since its last record; resting;
-## parked, and when; or no claim. Minutes step once a minute (the crown's
-## signature carries the line). Out of rally mode, or while nothing reads
-## the rally, there is none.
+## parked, and when; running a job with no claim; or idle (YGG-44).
+## Minutes step once a minute (the crown's signature carries the line).
+## Out of rally mode, or while nothing reads the rally, there is none.
 func _subline(app) -> String:
 	if not _rally or source.source_name == "none":
 		return ""
@@ -855,7 +855,7 @@ func _subline(app) -> String:
 		return "%s%s%s" % [str(app.story).to_upper(), part, held]
 	if app.resting:
 		return "RESTING"
-	return "NO CLAIM"
+	return "RUNNING" if app.running else "IDLE"
 
 
 ## Whole minutes, as 7M or 2H 05M.

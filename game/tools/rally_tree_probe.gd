@@ -197,7 +197,10 @@ func _ready() -> void:
 	idle.alive = true
 	tree.set_source(Rally, true)
 	Rally.use_synthetic("calm")
-	_check("a team with no claim says so", tree._subline(idle) == "NO CLAIM")
+	_check("a team with no claim, running nothing, is idle", tree._subline(idle) == "IDLE")
+	idle.running = true
+	_check("one with no claim running a job says so", tree._subline(idle) == "RUNNING")
+	idle.running = false
 	idle.resting = true
 	_check("a resting team says so", tree._subline(idle) == "RESTING")
 	Rally.stop()
