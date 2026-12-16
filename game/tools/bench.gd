@@ -15,10 +15,13 @@ extends Node
 ##   ... -- --rally              in rally mode on the live rally (the yggrally
 ##                               helper's own CPU is not counted: this
 ##                               process's alone is)
+##   ... -- --warmup 52 --seconds 22 --rally-scripted voyage_day --rest-after=15
+##                               measure a stretch later in a run: here the
+##                               voyage loop's rest (YGG-32), about 50 to 76 s;
+##                               `rested` says whether Voyage rested at both ends
 ## The rally flags are main.gd's own; the bench only names the run by them.
 
-const WARMUP := 3.0
-
+var _warmup := 3.0
 var _seconds := 20.0
 var _fps := Pace.IDLE
 var _label := "forward_plus"
@@ -32,6 +35,8 @@ func _ready() -> void:
 	for i in args.size():
 		if args[i] == "--seconds" and i + 1 < args.size():
 			_seconds = float(args[i + 1])
+		elif args[i] == "--warmup" and i + 1 < args.size():
+			_warmup = float(args[i + 1])
 		elif args[i] == "--fps" and i + 1 < args.size():
 			_fps = int(args[i + 1])
 		elif args[i] == "--label" and i + 1 < args.size():
@@ -59,7 +64,9 @@ func _ready() -> void:
 	if _voyage:
 		main.void_layer.voyage.toggle()
 		_label += " voyage"
-	await get_tree().create_timer(WARMUP).timeout
+	await get_tree().create_timer(_warmup).timeout
+	var voyage: Node = main.void_layer.voyage
+	var rest0: bool = voyage.resting()
 	var cpu0 := _cpu_seconds()
 	var t0 := Time.get_ticks_usec()
 	var frames0 := Engine.get_frames_drawn()
@@ -67,9 +74,12 @@ func _ready() -> void:
 	var cpu1 := _cpu_seconds()
 	var wall := (Time.get_ticks_usec() - t0) / 1e6
 	var frames := Engine.get_frames_drawn() - frames0
+	var rest1: bool = voyage.resting()
 	var drawn := "apps=%d (%s)" % [Workspace.alive_apps().size(), Workspace.source_name]
 	if main.rally:
 		drawn = "teams=%d (%s), %s" % [Rally.alive_apps().size(), Rally.source_name, drawn]
+	if rest0 or rest1:
+		drawn += ", rested %s" % ("at both ends" if rest0 and rest1 else "at the start only" if rest0 else "at the end only")
 	print("bench: %s  fps=%d (held %.1f)  cpu=%.1f%% of one core  over %.0fs  %s" % [
 		_label, _fps, frames / wall, (cpu1 - cpu0) / wall * 100.0, wall, drawn])
 	get_tree().quit(0)

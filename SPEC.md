@@ -529,6 +529,24 @@ while its events keep the ship moving.
 Voyage flying out of rally mode came in three points under the first
 bench, with nothing in the tree; that difference is not rally mode's.
 
+The voyage loop's rest (YGG-32), benched 2026-12-16 at 0a8e28f
+(YGG-38): `--rally-scripted voyage_day --rest-after=15`, where every
+team goes idle at 35 s and the ship rests from about 50 s to 76 s. The
+bench's new `--warmup 52 --seconds 22` measures that stretch, and the
+runs it is set beside measure the same stretch of their own runs.
+Every voyage_day run reported Voyage resting at both ends. Three
+rounds, load 0.3 to 1.4, apps=0 again.
+
+| out of rally mode | out of rally mode, Voyage flying | rally mode, synthetic calm | rally mode, voyage_day at rest |
+|---|---|---|---|
+| 5.0, 5.1, 4.8 (mean 5.0%) | 5.4, 8.9, 8.1 (mean 7.5%) | 7.3, 6.9, 6.5 (mean 6.9%) | 7.2, 7.3, 6.6 (mean 7.0%) |
+
+At rest the ship costs what rally mode costs with nothing moving
+(calm): 30 fps held, no movement stirring Pace. It is under Voyage
+flying out of rally mode, and two points over the plain cockpit, the
+same two points rally mode's crown, queue and bridge cost at calm. The
+rest itself adds nothing that can be read.
+
 ## The workspace helper
 
 `yggapps` prints one JSON line per interval (2 s): `{"t", "interval",
