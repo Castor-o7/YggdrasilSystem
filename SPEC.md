@@ -161,8 +161,11 @@ YggdrasilSystem/
     scenes/hull/detail_card.gd  the band's detail card (YGG-45): a click on the
                              band shows its item in full (an urgent inbox
                              item's ask, what it holds up, age, record) and
-                             "Open in
-                             Rally" (`rally view --window --at <route>`); the
+                             "Open in Rally" (`rally view --window --at
+                             <route>`), run in a systemd scope of its own so
+                             a cockpit restart never takes the viewer with it
+                             (YGG-64); V opens the viewer's home the same
+                             way, and says so when --window isn't there; the
                              cockpit only reads, and the card says where an
                              action is done. Esc, any key, a click outside or
                              the focus leaving closes it. In desktop mode the

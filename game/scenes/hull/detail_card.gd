@@ -37,6 +37,10 @@ const HELD := {
 	"other": "Nothing here to do from the cockpit: it only reads.",
 }
 
+## A launch ended (or was refused), with what the card says: main.gd shows
+## it for V, which has no card up (YGG-64).
+signal finished(what: String)
+
 var shown := false
 ## The Register key and item the card was opened on.
 var key := ""
@@ -207,20 +211,39 @@ const LAUNCH_SLOW := 25.0
 ## The rally command and how long to wait on it (a probe uses a fake).
 var rally_cmd := "rally"
 var launch_slow := LAUNCH_SLOW
+## systemd-run, found on PATH at first use ("" where there is none: the
+## Mac). The cockpit runs as a systemd unit, and a plain child lands in its
+## cgroup: every cockpit stop or redeploy then killed Josh's viewer and its
+## window (the 17:19 outage). So `rally view --window` runs in a transient
+## scope of its own, rally-view-<pid>-<ms>.scope: systemd-run --scope runs it
+## in the foreground, so its exit code and stderr still reach _poll, and the
+## scope outlives it while the window and `rally web` run, then is collected
+## (YGG-64, as NERViewer gets its own unit). A probe sets a fake.
+var systemd_run_cmd := "?"
 
 func act() -> void:
 	var route := str(content.get("route", ""))
 	if route == "":
 		return
+	_launch(route)
+
+
+## V (Josh, 12-16): the viewer's home, `rally view --window` with no --at; it
+## opens the dashboard or brings its window forward. The same launcher as
+## the card's action: its own scope, polled, one at a time.
+func open_home() -> void:
+	_launch("")
+
+
+func _launch(route: String) -> void:
 	if launching():
-		outcome = "already opening Rally: one at a time"
-		queue_redraw()
+		_done("already opening Rally: one at a time")
 		return
 	_route = route
 	outcome = "opening Rally… (the first open can take 20 s)"
 	queue_redraw()
 	if _window < 0:
-		_spawn("help", ["view", "--help"])
+		_spawn("help", [rally_cmd, "view", "--help"])
 	else:
 		_open()
 
@@ -232,13 +255,39 @@ func launching() -> bool:
 
 func _open() -> void:
 	if _window == 0:
-		_done("needs `rally view --window` (RAL-208), not installed yet: open Rally's viewer at %s" % _route)
+		if _route == "":
+			_done("needs `rally view --window` (RAL-208), not installed yet")
+		else:
+			_done("needs `rally view --window` (RAL-208), not installed yet: open Rally's viewer at %s" % _route)
 		return
-	_spawn("open", ["view", "--window", "--at", _route])
+	var argv := [rally_cmd, "view", "--window"]
+	if _route != "":
+		argv += ["--at", _route]
+	var run := _systemd_run()
+	if run.is_empty():
+		_spawn("open", argv)
+	else:
+		_spawn("open", [run] + scope_args("rally-view-%d-%d" % [OS.get_process_id(), Time.get_ticks_msec()]) + argv)
 
 
-func _spawn(stage: String, args: Array) -> void:
-	var p := OS.execute_with_pipe(rally_cmd, PackedStringArray(args), false)
+## systemd-run's arguments for a scope of its own named `unit`, before the
+## command: the scope keeps the caller's environment (display, PATH).
+static func scope_args(unit: String) -> Array:
+	return ["--user", "--scope", "--collect", "--quiet", "--unit=" + unit, "--"]
+
+
+func _systemd_run() -> String:
+	if systemd_run_cmd == "?":
+		systemd_run_cmd = ""
+		for dir in OS.get_environment("PATH").split(":", false):
+			if FileAccess.file_exists(dir.path_join("systemd-run")):
+				systemd_run_cmd = dir.path_join("systemd-run")
+				break
+	return systemd_run_cmd
+
+
+func _spawn(stage: String, argv: Array) -> void:
+	var p := OS.execute_with_pipe(str(argv[0]), PackedStringArray(argv.slice(1)), false)
 	if p.is_empty():
 		_done("couldn't run rally (is it on PATH?)")
 		return
@@ -269,7 +318,7 @@ func _poll() -> void:
 			_open()
 		"open":
 			if code == 0:
-				_done("opened in Rally: %s" % _route)
+				_done("opened in Rally: %s" % (_route if _route != "" else "the dashboard"))
 			else:
 				var why := err.strip_edges()
 				why = why.get_slice("\n", why.get_slice_count("\n") - 1) if why != "" else "no reason given"
@@ -292,6 +341,7 @@ func _done(what: String) -> void:
 	outcome = what
 	print("detail card: %s" % what)
 	queue_redraw()
+	finished.emit(what)
 
 
 # --- Drawing ---------------------------------------------------------------------

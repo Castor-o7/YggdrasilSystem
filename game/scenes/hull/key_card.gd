@@ -22,6 +22,7 @@ const KEYS := {
 		[[KEY_C], "C", "stow or show the chrono"],
 		[[KEY_T], "T", "stow or show the tree"],
 		[[KEY_R], "R", "rally mode: the tree draws the rally"],
+		[[KEY_V], "V", "the Rally viewer, in its window"],
 		[[KEY_Z], "Z", "zen on or off"],
 		[[KEY_B], "B", "desktop mode on or off"],
 		[[KEY_G], "G", "garage: drag the instruments"],
@@ -53,6 +54,9 @@ const KEYS := {
 }
 
 var shown := false
+## Why V can't open the viewer here ("" when it can, or before it was tried):
+## the V row says so instead (YGG-64).
+var viewer_note := ""
 ## The rally feed's own fault (YGG-19): its full reason lives here, on the
 ## help card, and never on the hull, which says only that the feed is lost.
 var _fault := ""
@@ -139,7 +143,10 @@ func _group(x: float, y: float, heading: String, rows: Array, frame: Color, ligh
 	for entry in rows:
 		y += ROW
 		draw_string(_font, Vector2(x, y), entry[1], HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(gold, 0.95 * _alpha))
-		draw_string(_font, Vector2(x + KEY_COL, y), entry[2], HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(light, 0.85 * _alpha))
+		if entry[0] == [KEY_V] and viewer_note != "":
+			draw_string(_font, Vector2(x + KEY_COL, y), "the Rally viewer: not installed here", HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(Palette.color("caution"), 0.9 * _alpha))
+		else:
+			draw_string(_font, Vector2(x + KEY_COL, y), entry[2], HORIZONTAL_ALIGNMENT_LEFT, -1, TEXT_SIZE, Palette.dim(light, 0.85 * _alpha))
 	return y + ROW * 0.5
 
 

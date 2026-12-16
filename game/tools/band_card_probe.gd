@@ -41,9 +41,15 @@ func _key(main: Node, code: Key) -> void:
 	main._unhandled_key_input(ev)
 
 
-## A fake rally script in user://, its body after the shebang.
+## A path in the system's temp dir: never user://, which is the live
+## cockpit's own user data.
+func _tmp(name: String) -> String:
+	return OS.get_temp_dir().path_join("ygg-band-card-probe-%d-%s" % [OS.get_process_id(), name])
+
+
+## A fake rally script in the temp dir, its body after the shebang.
 func _fake(name: String, body: String) -> String:
-	var path := ProjectSettings.globalize_path("user://fake-rally-%s.sh" % name)
+	var path := _tmp("fake-rally-%s.sh" % name)
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	f.store_string("#!/bin/sh\n" + body)
 	f.close()
@@ -120,6 +126,10 @@ func _ready() -> void:
 
 	# The action, always against fake rallies: the probe never opens a real
 	# viewer window (on Josh's display, with RAL-208 installed).
+	# systemd-run is faked too: it records its arguments and runs the command
+	# after `--`, so nothing reaches the real user manager.
+	var run_at := _tmp("fake-systemd-run.args")
+	card.systemd_run_cmd = _fake("systemd-run", "echo \"$*\" > '%s'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n" % run_at)
 	# No --window: the card says so and launches nothing.
 	card.rally_cmd = _fake("no-window", "case \"$*\" in *--help*) echo '  --browser'; exit 0;; esac\nexit 9\n")
 	card._window = -1
@@ -129,7 +139,7 @@ func _ready() -> void:
 	_check(card.outcome.contains("not installed") and card.outcome.contains("inbox/4242"), "no --window: the card says so (%s)" % card.outcome)
 	_key(main, KEY_ESCAPE)
 	# --window there: it runs with --at inbox/4242 and reports it opened.
-	var log_at := ProjectSettings.globalize_path("user://fake-rally.args")
+	var log_at := _tmp("fake-rally.args")
 	card.rally_cmd = _fake("window", "case \"$*\" in *--help*) echo '  --window'; exit 0;; esac\necho \"$*\" > '%s'\necho '{\"window\": 1}'\n" % log_at)
 	card._window = -1
 	_click(main, main.band_rect().get_center())
@@ -137,6 +147,38 @@ func _ready() -> void:
 	await _settled(card)
 	_check(card.outcome == "opened in Rally: inbox/4242" and FileAccess.get_file_as_string(log_at).strip_edges() == "view --window --at inbox/4242",
 		"--window: rally view --window --at inbox/4242 (%s)" % card.outcome)
+	var run_args := FileAccess.get_file_as_string(run_at).strip_edges()
+	_check(run_args.begins_with("--user --scope --collect --quiet --unit=rally-view-") and run_args.ends_with("-- %s view --window --at inbox/4242" % card.rally_cmd),
+		"in a scope of its own, out of the cockpit's unit: systemd-run %s" % run_args)
+	# Without systemd-run (the Mac): the plain launch.
+	DirAccess.remove_absolute(run_at)
+	DirAccess.remove_absolute(log_at)
+	card.systemd_run_cmd = ""
+	_click(main, card.action_rect().get_center())
+	await _settled(card)
+	_check(card.outcome == "opened in Rally: inbox/4242" and not FileAccess.file_exists(run_at) and FileAccess.file_exists(log_at),
+		"no systemd-run: rally runs directly (%s)" % card.outcome)
+	card.systemd_run_cmd = _fake("systemd-run", "echo \"$*\" > '%s'\nwhile [ \"$1\" != \"--\" ]; do shift; done\nshift\nexec \"$@\"\n" % run_at)
+	# V (YGG-64): the viewer's home, no --at, in its own scope; the card stays down.
+	_key(main, KEY_ESCAPE)
+	DirAccess.remove_absolute(run_at)
+	_key(main, KEY_V)
+	await _settled(card)
+	_check(not card.shown and card.outcome == "opened in Rally: the dashboard" and FileAccess.get_file_as_string(log_at).strip_edges() == "view --window",
+		"V: rally view --window, no --at (%s)" % card.outcome)
+	_check(FileAccess.get_file_as_string(run_at).contains("--scope") and FileAccess.get_file_as_string(run_at).contains("--unit=rally-view-"), "V: in a scope of its own")
+	# V without --window: the key card comes up, its V row saying so.
+	var window_fake: String = card.rally_cmd
+	card.rally_cmd = _fake("no-window", "case \"$*\" in *--help*) echo '  --browser'; exit 0;; esac\nexit 9\n")
+	card._window = -1
+	_key(main, KEY_V)
+	await _settled(card)
+	_check(main._key_card.shown and main._key_card.viewer_note.contains("not installed"), "V, no --window: the key card says so (%s)" % main._key_card.viewer_note)
+	_key(main, KEY_ESCAPE)
+	main._key_card.viewer_note = ""
+	card.rally_cmd = window_fake
+	card._window = -1
+	_click(main, main.band_rect().get_center())
 	# A failure: the reason from stderr.
 	card.rally_cmd = _fake("fail", "case \"$*\" in *--help*) echo '  --window'; exit 0;; esac\necho 'rally: the viewer did not answer' >&2\nexit 1\n")
 	card._window = -1
@@ -149,11 +191,7 @@ func _ready() -> void:
 	_check(not card.shown, "any key closes it")
 
 	# A rally whose --window stays in the foreground: the cockpit never waits.
-	var fake := ProjectSettings.globalize_path("user://fake-rally.sh")
-	var f := FileAccess.open(fake, FileAccess.WRITE)
-	f.store_string("#!/bin/sh\ncase \"$*\" in *--help*) echo '  --window  open it in a window'; exit 0;; esac\nexec sleep 30\n")
-	f.close()
-	OS.execute("chmod", ["+x", fake])
+	var fake := _fake("foreground", "case \"$*\" in *--help*) echo '  --window  open it in a window'; exit 0;; esac\nexec sleep 30\n")
 	var base := 0
 	var b0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - b0 < 600:

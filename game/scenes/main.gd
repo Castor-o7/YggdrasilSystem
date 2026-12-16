@@ -100,6 +100,8 @@ var _key_card: Node2D
 var _detail_card: Node2D
 ## Whether the band showed an item at the last look, for the click area.
 var _band_up := false
+## Whether the launch in flight came from V, not the card's action.
+var _viewer_by_key := false
 ## Zen's record (scripts/zen.gd): what the desk had before zen, so zen
 ## can hand it back exactly, and whether the desk has zen now. The desk
 ## hand's while it runs; this file reads only _seen, the copy the last
@@ -186,6 +188,7 @@ func _ready() -> void:
 	_detail_card = DETAIL_CARD.new()
 	add_child(_detail_card)
 	Register.changed.connect(_on_register)
+	_detail_card.finished.connect(_on_viewer)
 	_update_passthrough()
 
 
@@ -987,6 +990,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if _detail_card and _detail_card.shown:
 		match _detail_card.hit(event.position):
 			"action":
+				_viewer_by_key = false
 				_detail_card.act()
 			"outside":
 				set_detail_card(false)
@@ -1017,6 +1021,18 @@ func set_detail_card(on: bool) -> void:
 	else:
 		_detail_card.close()
 	_update_passthrough()
+
+
+## What became of a V press: not installed brings the key card up with the
+## V row saying so (the card's own launches report on the card).
+func _on_viewer(what: String) -> void:
+	if not _viewer_by_key:
+		return
+	_viewer_by_key = false
+	print("viewer: %s" % what)
+	if what.contains("not installed"):
+		_key_card.viewer_note = what
+		set_key_card(true)
 
 
 ## The band came or went: the click area follows it.
@@ -1055,6 +1071,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			set_tree(not tree_shown)
 		KEY_R:
 			set_rally(not rally)
+		KEY_V:
+			_viewer_by_key = true
+			_detail_card.open_home()
 		KEY_C:
 			set_chrono(not chrono_shown)
 		KEY_Q, KEY_ESCAPE:
