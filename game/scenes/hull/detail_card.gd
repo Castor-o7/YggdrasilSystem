@@ -6,7 +6,6 @@ extends Node2D
 ## it.
 ##   the operator needed   each urgent inbox item: its ask, what it holds
 ##                         up, its age and record number, who raised it
-##   a team's caution      the team's claim, its last record, the stall row
 ##   anything else         what, why and since, and who keeps it
 ## Its one action, "Open in Rally", runs `rally view --window --at <route>`
 ## (RAL-208, jade-blenny), which opens the viewer there or brings its window
@@ -33,7 +32,6 @@ const MAX_ITEMS := 3            # urgent items drawn; the rest a count
 ## What the cockpit can't do, and where it's done (the held-actions rule).
 const HELD := {
 	"operator": "Ticking it off is the operator's, in Rally: `rally inbox done %s`, or the viewer. The cockpit only reads.",
-	"team": "Waking or unblocking a team is done from a terminal (`rally wake`, `rally unblock`) or by the watchman. The cockpit only reads.",
 	"rally": "The rally service and Marshal are kept by the lamplighter on Murph. The cockpit only reads.",
 	"lamp": "Units and disks are the lamplighter's, on Murph. The cockpit only reads.",
 	"other": "Nothing here to do from the cockpit: it only reads.",
@@ -125,30 +123,6 @@ static func detail(k: String, it: Dictionary) -> Dictionary:
 			rows.append(["", "The feed carries no items yet (an older helper): open Rally's inbox."])
 			route = "inbox"
 			held = HELD["operator"] % "<seq>"
-	elif k.begins_with("rally:stall:"):
-		var parts := k.split(":")
-		var team_id := parts[2] if parts.size() > 2 else ""
-		title = "%s · %s" % [team_id.to_upper(), str(it.get("why", "")).to_upper()]
-		var team = Rally.apps.get(team_id)
-		if team != null:
-			var claim := "none"
-			if team.story != "":
-				claim = team.story + (" part %d" % team.part if team.part > 0 else "")
-				if team.claim_since > 0.0:
-					claim += " · claimed %s ago" % age(now - team.claim_since)
-			rows.append(["CLAIM", claim])
-			rows.append(["LAST RECORD", ("%s ago" % age(now - team.last_record)) if team.last_record > 0.0 else "none"])
-			if team.activity != "" or team.wake != "":
-				var bits := PackedStringArray()
-				for b in [team.activity, team.wake]:
-					if b != "":
-						bits.append(b)
-				rows.append(["SESSION", ", ".join(bits)])
-		else:
-			rows.append(["CLAIM", "not in the feed"])
-		rows.append(["STALL", str(it.get("why", ""))])
-		route = "team/%s" % team_id
-		held = HELD["team"]
 	else:
 		rows.append(["WHY", str(it.get("why", ""))])
 		if k.begins_with("rally:"):

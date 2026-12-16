@@ -160,14 +160,17 @@ YggdrasilSystem/
                              critical reddens the hull's frames and blinks it
     scenes/hull/detail_card.gd  the band's detail card (YGG-45): a click on the
                              band shows its item in full (an urgent inbox
-                             item's ask, what it holds up, age, record; a
-                             team's claim and last record) and "Open in
+                             item's ask, what it holds up, age, record) and
+                             "Open in
                              Rally" (`rally view --window --at <route>`); the
                              cockpit only reads, and the card says where an
                              action is done. Esc, any key, a click outside or
                              the focus leaving closes it. In desktop mode the
                              band joins the click area only while it shows
                              an item
+                             The band is for operator action items and
+                             ship-level faults only (Josh, YGG-61): a team's
+                             stall row stays on the tree, never the band
     scenes/hull/ledger_rail.gd the rail as the ledger while a rally runs
                              (YGG-8): a tick per record, verifies in cool,
                              the newest landing gold, the rally's bracket

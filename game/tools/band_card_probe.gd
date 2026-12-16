@@ -198,25 +198,12 @@ func _ready() -> void:
 	main.desktop = false
 	main._update_passthrough()
 
-	# A team's caution: caution's vibrant-gull misses its check-in from 15 s.
-	src = Rally.use_synthetic("caution")
-	src.seek(20.0)
-	await _frames(6)
-	var stall_key := "rally:stall:vibrant-gull:missed_check_in"
-	d = CARD.detail(stall_key, {"what": "vibrant-gull", "why": "no record in the stall window", "owner": "watchman", "since": Time.get_unix_time_from_system() - 120.0})
-	rows = _rows(d)
-	_check(d["title"].begins_with("VIBRANT-GULL"), "a team's caution: %s" % d["title"])
-	_check(rows.has("CLAIM") and rows.has("LAST RECORD"), "its claim (%s) and last record (%s)" % [rows.get("CLAIM", "?"), rows.get("LAST RECORD", "?")])
-	_check(d["route"] == "team/vibrant-gull" and d["held"].contains("rally wake"), "Open in Rally at the team; waking is done elsewhere")
-	Rally.stop()
-
 	# Anything else: what and why, and who keeps it; no route.
 	d = CARD.detail("lamp:disk", {"what": "disk filling", "why": "91% used", "owner": "lamplighter", "since": Time.get_unix_time_from_system() - 600.0})
 	rows = _rows(d)
 	_check(rows.get("WHY", "") == "91% used" and d["route"] == "" and d["held"].contains("lamplighter"), "a lamp caution: why, no route, the lamplighter's")
 	# Agent-written names never reach a process unchecked.
-	d = CARD.detail("rally:stall:x;rm -rf ~:row", {"what": "x", "why": "y"})
-	_check(d["route"] == "", "a route with odd characters is dropped")
+	_check(CARD._route_ok("inbox/12") and not CARD._route_ok("team/x;rm -rf ~") and not CARD._route_ok(""), "a route with odd characters is refused")
 	_check(CARD.age(30) == "30S" and CARD.age(300) == "5M" and CARD.age(3900) == "1H 05M", "ages read as the tree's (Rally.span)")
 
 	print("band_card_probe: %d checks, %d failed" % [_checks, _fails])

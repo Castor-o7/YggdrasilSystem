@@ -13,9 +13,12 @@ extends Node2D
 ##   under        up to three lines: two waiting rows, then the quietest team
 ##                or, with the service down, why and how long ago it was read.
 ##
-## It also proposes to the Register what the watchman would raise: the
-## service or Marshal down (critical), every team waiting (critical), a
-## stall row or the operator needed (caution). Every proposal says why.
+## It also proposes to the Register what the band is for (Josh's ruling,
+## YGG-61): operator action items and ship-level faults. The service or
+## Marshal down (critical), every team waiting (critical), the operator
+## needed (caution). A team's own stall row never goes on the band: it is
+## the watchman's business, and the tree already says it beside the team.
+## Every proposal says why.
 ##
 ## Drawn on change: when Rally changes, or the sweep moves a degree. Never
 ## the network: everything comes from the Rally autoload.
@@ -26,12 +29,6 @@ const MAX_DISCRETE := 6           # past this the arcs share the circle
 const GAP_DEG := 4.0
 const LINES := 3
 const SWEEP_STEP := deg_to_rad(1.0)
-const STALL_WHY := {
-	"missed_check_in": "no record in the stall window",
-	"declared_blocked": "declared blocked",
-	"out_of_work": "out of assigned work",
-	"cant_be_woken_with_claim": "holds a claim, can't be woken",
-}
 
 var block: SigilBlock
 var _ghost := false               # the service failing, as last drawn
@@ -122,12 +119,8 @@ func _propose() -> void:
 		elif Rally.up("service"):
 			var stalls: Dictionary = Rally.state.get("stalls", {})
 			for row in stalls.get("rows", []):
-				var r := str(row.get("row", ""))
-				var team := str(row.get("team", ""))
-				if r == "every_team_waiting":
+				if str(row.get("row", "")) == "every_team_waiting":
 					want["rally:all-waiting"] = [Register.CRITICAL, "every team waiting", "nothing moving in the stall window"]
-				elif team != "":
-					want["rally:stall:%s:%s" % [team, r]] = [Register.CAUTION, team, STALL_WHY.get(r, r.replace("_", " "))]
 			var urgent := int(Rally.state.get("inbox", {}).get("urgent", 0))
 			if urgent > 0:
 				# SINCE is the oldest urgent item's own time when the feed

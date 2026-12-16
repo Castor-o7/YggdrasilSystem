@@ -42,7 +42,8 @@ func _ready() -> void:
 	await _frames(6)
 	var keys := _keys()
 	_check(keys.has("rally:operator"), "caution: the operator needed is proposed")
-	_check(keys.has("rally:stall:vibrant-gull:missed_check_in"), "caution: vibrant-gull's stall is proposed")
+	_check(not keys.keys().any(func(k): return str(k).begins_with("rally:stall:")),
+		"caution: vibrant-gull's stall stays off the band (Josh's ruling): the tree says it (%s)" % [keys.keys()])
 	# SINCE is the urgent item's own time (YGG-50): caution's need began at
 	# 25 s, five seconds before here, and a fresh Register (a restart) keeps it.
 	var item_at := float(Rally.state["inbox"]["items"][0]["at_ms"]) / 1000.0
@@ -114,6 +115,16 @@ func _ready() -> void:
 	var q: Array = inst._quietest() if inst != null else []
 	_check(q.size() > 0 and q[0] == "near-newt", "a sessionless claim is never the quietest (%s)" % [q])
 	_check(inst != null and inst._dur(q[1]) == "2D 02H", "the quietest's age past two days in days (%s)" % [inst._dur(q[1]) if inst != null else ""])
+
+	# Josh's ruling (YGG-61): every team waiting is the ship's and goes on the
+	# band; a team's own row never does.
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true},
+		"stalls": {"window_ms": 1800000, "rows": [{"row": "every_team_waiting"},
+			{"team": "near-newt", "row": "out_of_work"}, {"team": "gone-gar", "row": "cant_be_woken_with_claim"}]}})
+	await _frames(2)
+	var k2 := _keys()
+	_check(k2.has("rally:all-waiting") and not k2.keys().any(func(k): return str(k).begins_with("rally:stall:")),
+		"every team waiting goes on the band; out_of_work and cant_be_woken don't (%s)" % [k2.keys()])
 
 	Rally.stop()
 	await _frames(4)
