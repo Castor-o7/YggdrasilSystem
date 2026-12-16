@@ -43,6 +43,19 @@ func _ready() -> void:
 	var keys := _keys()
 	_check(keys.has("rally:operator"), "caution: the operator needed is proposed")
 	_check(keys.has("rally:stall:vibrant-gull:missed_check_in"), "caution: vibrant-gull's stall is proposed")
+	# SINCE is the urgent item's own time (YGG-50): caution's need began at
+	# 25 s, five seconds before here, and a fresh Register (a restart) keeps it.
+	var item_at := float(Rally.state["inbox"]["items"][0]["at_ms"]) / 1000.0
+	_check(absf(float(Register._items["rally:operator"]["since"]) - item_at) < 0.01 and Time.get_unix_time_from_system() - item_at > 4.0,
+		"caution: the band's SINCE is the urgent item's own time, not now")
+	Register.clear_all()
+	src.seek(31.0)
+	await Rally.changed
+	await _frames(2)
+	# (seek re-dates the synthetic day against the wall clock: read the item again)
+	item_at = float(Rally.state["inbox"]["items"][0]["at_ms"]) / 1000.0
+	_check(absf(float(Register._items.get("rally:operator", {}).get("since", 0.0)) - item_at) < 0.01 and Time.get_unix_time_from_system() - item_at > 4.0,
+		"caution: a restart's fresh register keeps the item's time")
 	_check(Register.level() == Register.CAUTION and w.fault == Register.CAUTION, "caution: the watchman is the instrument at fault")
 	await _shot("caution")
 	src.seek(60.0)

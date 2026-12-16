@@ -91,6 +91,16 @@ func _quietest() -> Array:
 	return best
 
 
+## Unix seconds of the oldest urgent inbox item the feed carries; 0 if none.
+static func oldest_urgent() -> float:
+	var at := 0.0
+	for it in Rally.state.get("inbox", {}).get("items", []):
+		if it is Dictionary and float(it.get("at_ms", 0)) > 0.0:
+			var t := float(it["at_ms"]) / 1000.0
+			at = t if at == 0.0 else minf(at, t)
+	return at
+
+
 func _stall_sweep() -> float:
 	if not active() or Rally.failing("service"):
 		return -1.0
@@ -120,7 +130,11 @@ func _propose() -> void:
 					want["rally:stall:%s:%s" % [team, r]] = [Register.CAUTION, team, STALL_WHY.get(r, r.replace("_", " "))]
 			var urgent := int(Rally.state.get("inbox", {}).get("urgent", 0))
 			if urgent > 0:
-				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent]
+				# SINCE is the oldest urgent item's own time when the feed
+				# carries the items (YGG-50): a restart must not make a long
+				# wait look fresh. Without them, the band's first sight of it.
+				want["rally:operator"] = [Register.CAUTION, "operator needed", "%d urgent in the inbox" % urgent,
+					oldest_urgent()]
 		if Rally.failing("marshal"):
 			if Rally.no_reader():
 				# No reader runs here: we can't see Marshal, not Marshal down (YGG-42).
@@ -132,7 +146,7 @@ func _propose() -> void:
 			Register.clear(key)
 	for key in want:
 		var w: Array = want[key]
-		Register.propose(key, w[0], w[1], w[2], OWNER)
+		Register.propose(key, w[0], w[1], w[2], OWNER, w[3] if w.size() > 3 else 0.0)
 	_proposed = want
 
 
