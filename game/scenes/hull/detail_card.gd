@@ -155,10 +155,12 @@ static func detail(k: String, it: Dictionary) -> Dictionary:
 			held = HELD["rally"]
 		elif k.begins_with("lamp:"):
 			held = HELD["lamp"]
-	if float(it.get("since", 0.0)) > 0.0:
-		rows.append(["ON THE BAND", "%s ago" % age(now - float(it["since"]))])
+	# How long it has been on the band, unless an item's own AGE says it
+	# already (the operator's band is dated from its oldest item, YGG-50).
+	if float(it.get("since", 0.0)) > 0.0 and not (k == "rally:operator" and route.begins_with("inbox/")):
+		rows.append(["ON THE BAND", "%s AGO" % age(now - float(it["since"]))])
 	if str(it.get("owner", "")) != "":
-		rows.append(["RAISED BY", "the %s's instrument" % it["owner"]])
+		rows.append(["INSTRUMENT", str(it["owner"])])
 	# Routes are checked as the viewer checks them: nothing else goes to a process.
 	if not _route_ok(route):
 		route = ""
@@ -212,7 +214,7 @@ func _height() -> float:
 	for row in content.get("rows", []):
 		lines += _wrapped(str(row[1]))
 	var held_lines := _wrapped(str(content.get("held", ""))) + (1 if outcome != "" else 0)
-	return PAD * 2.0 + 28.0 + ROW * (lines + held_lines + 1) + ACTION_H + 8.0
+	return PAD * 2.0 + 28.0 + ROW * (lines + held_lines + 0.5) + 14.0 + ACTION_H
 
 
 # --- The action ------------------------------------------------------------------
