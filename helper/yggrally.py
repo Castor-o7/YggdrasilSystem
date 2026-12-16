@@ -15,9 +15,10 @@
 #     2026-12-15). GET only: it never writes, never uses the viewer's
 #     /api/status or /api/tick;
 #   - the roster, from the first of --roster's command lines that prints one
-#     (default "marshal-roster,rally roster,marshal-shim roster"). The
-#     lamplighter's standalone read-only reader comes first; upstream
-#     marshal-shim 0.60 dropped `roster` and `rally roster` doesn't exist yet.
+#     (default "rally roster,marshal-roster,marshal-shim roster"). `rally
+#     roster` (RAL-207) comes first, so no extra binary is needed (YGG-58); the
+#     lamplighter's standalone marshal-roster is the fallback; upstream
+#     marshal-shim 0.60 dropped `roster`.
 #     When no reader runs (each missing or not knowing the command) Marshal
 #     is down with "no_reader": true, a caution on the cockpit, never "Marshal
 #     unreachable"; only a reader that runs and gets no roster is that
@@ -700,7 +701,7 @@ def parse_args(argv):
 	opts = {"interval": 30.0, "probe": 10.0, "roster_every": 30.0, "stalls_every": 60.0,
 		"roadmaps_every": 300.0, "once": False, "lamplighter": None, "after": None,
 		"config": os.path.expanduser("~/.config/rally/viewer.json"),
-		"rally": "rally", "roster": "marshal-roster,rally roster,marshal-shim roster"}
+		"rally": "rally", "roster": "rally roster,marshal-roster,marshal-shim roster"}
 	i = 0
 	while i < len(argv):
 		a = argv[i]

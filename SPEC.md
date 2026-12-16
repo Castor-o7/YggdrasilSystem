@@ -658,8 +658,9 @@ holds and the session facts keep their last value. A team withers for
 good only when a good read no longer lists it.
 
 **No roster reader** (YGG-42). The helper tries the roster readers in
-order: `marshal-roster` (the lamplighter's standalone read-only reader),
-`rally roster`, `marshal-shim roster`. When none runs, because each is
+order: `rally roster` (RAL-207, YGG-58), then `marshal-roster` (the
+lamplighter's standalone read-only reader) as the fallback, then
+`marshal-shim roster`. When none runs, because each is
 missing or doesn't know the command, Marshal is down with `no_reader`:
 `Rally.no_reader()`, and the watchman raises a caution, "no roster
 reader", with the helper's reason. It never raises "marshal unreachable",

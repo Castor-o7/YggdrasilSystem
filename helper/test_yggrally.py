@@ -249,8 +249,8 @@ class StateTests(Fixture):
 		f = self.feed(svc, "/nonexistent/marshal-roster, %s" % self.roster_cmd(roster))
 		f.tick_side_sources({"roster": True})
 		self.assertTrue(f.state(True)["marshal"]["up"])
-		self.assertEqual(yggrally.parse_args([])["roster"].split(",")[0], "marshal-roster",
-			"the lamplighter's standalone reader comes first")
+		self.assertEqual(yggrally.parse_args([])["roster"].split(","), ["rally roster", "marshal-roster", "marshal-shim roster"],
+			"rally roster first, no extra binary (YGG-58); marshal-roster the fallback")
 
 	def test_last_ran_holds_through_idle_and_marshal_down(self):
 		svc = FakeService(routes())
