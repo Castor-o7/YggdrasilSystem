@@ -89,7 +89,7 @@ the 5/s limit, and nothing in the cockpit's frame loop.
  "ledger":  {"head":3418},
  "roadmaps":[{"prefix":"DSM", "done":14, "total":22, "cleared":true}],
  "waiting": {"count":2, "rows":[{"story":"DSM-131", "team":"…", "age_ms":…, "read_commit":"…"}]},
- "inbox":   {"open":1, "urgent":0},
+ "inbox":   {"open":1, "urgent":1, "items":[{"seq":5543, "ask":"…", "note":"…", "holds_up":"service", "at_ms":…, "raised_by":"rally", "item":"action"}]},
  "teams":   [{"name":"deft-pelican", "story":"DSM-125", "part":1, "claim_age_ms":…,
               "session":{"wake":"channel", "activity":"working", "last_activity_at":…}, "stall":"missed_check_in"}],
  "marshal": {"up":true, "sessions":7, "read_at":…}}

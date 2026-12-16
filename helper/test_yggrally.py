@@ -159,6 +159,20 @@ class Fixture(unittest.TestCase):
 
 
 class StateTests(Fixture):
+	def test_urgent_items_for_the_card(self):
+		r = routes()
+		r["/v1/inbox"] = {"open": 3, "urgent": 1, "items": [
+			{"seq": 5543, "urgent": True, "closed": None, "ask": "Replace the token", "note": "401 from GitHub",
+				"holds_up": "service", "at_ms": NOW - 5000, "raised_by": {"name": None, "team": "rally"}, "item": "action"},
+			{"seq": 129, "urgent": False, "closed": None, "ask": None, "note": "Choose a mailer",
+				"holds_up": {"story": "CAT-9"}, "at_ms": NOW - 9000, "raised_by": {"name": "peppy-atoll"}, "item": "action"},
+			{"seq": 7, "urgent": True, "closed": NOW, "ask": "done already", "holds_up": None}]}
+		f = self.feed(FakeService(r), self.roster_cmd({"read_at": NOW, "sessions": []}))
+		d = f.state(True)
+		self.assertEqual(d["inbox"]["items"], [{"seq": 5543, "ask": "Replace the token", "note": "401 from GitHub",
+			"holds_up": "service", "at_ms": NOW - 5000, "raised_by": "rally", "item": "action"}],
+			"only open urgent items, plain")
+
 	def test_state_line(self):
 		svc = FakeService(routes())
 		roster = {"read_at": NOW, "sessions": [

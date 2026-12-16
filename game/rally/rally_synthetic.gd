@@ -179,6 +179,22 @@ func _last_ran_ms(e: Array, t: float) -> int:
 	return _ms(minf(t, DAY_IDLE_AT))
 
 
+## The scripted urgent item, as the helper passes it (YGG-45).
+const NEED_ITEM := {"seq": 4242, "ask": "Approve the DSM-131 migration on the staging database",
+	"note": "the migration drops a column the old build still reads", "holds_up": "story DSM-131",
+	"raised_by": "steely-ridge", "item": "action"}
+
+
+## When this scenario's need began, for its item's age.
+func _need_from() -> float:
+	match scenario:
+		"caution":
+			return 25.0
+		"voyage":
+			return 30.0
+	return 0.0
+
+
 func _need(t: float) -> bool:
 	match scenario:
 		"caution":
@@ -301,7 +317,8 @@ func state_at(t: float) -> Dictionary:
 			{"story": "DSM-125", "part": 1, "team": "deft-pelican", "age_ms": int((4.0 * 60 + t) * 1000), "read_commit": "c60f5ef"},
 			{"story": "DSM-131", "team": "steely-ridge", "age_ms": int((6.0 * 60 + t) * 1000)},
 		]}
-		d["inbox"] = {"open": 1, "urgent": 1} if _need(t) else {"open": 0, "urgent": 0}
+		d["inbox"] = {"open": 1, "urgent": 1, "items": [NEED_ITEM.merged({"at_ms": _ms(_need_from())})]} \
+			if _need(t) else {"open": 0, "urgent": 0}
 		var rows := []
 		if _gull_quiet(t):
 			rows.append({"team": "vibrant-gull", "row": "missed_check_in"})

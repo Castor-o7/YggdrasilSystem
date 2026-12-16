@@ -158,6 +158,16 @@ YggdrasilSystem/
                              dock file, launches NERViewer, cleans up
     scenes/hull/band.gd      the register's caution band (Eva's ledger device);
                              critical reddens the hull's frames and blinks it
+    scenes/hull/detail_card.gd  the band's detail card (YGG-45): a click on the
+                             band shows its item in full (an urgent inbox
+                             item's ask, what it holds up, age, record; a
+                             team's claim and last record) and "Open in
+                             Rally" (`rally view --window --at <route>`); the
+                             cockpit only reads, and the card says where an
+                             action is done. Esc, any key, a click outside or
+                             the focus leaving closes it. In desktop mode the
+                             band joins the click area only while it shows
+                             an item
     scenes/hull/ledger_rail.gd the rail as the ledger while a rally runs
                              (YGG-8): a tick per record, verifies in cool,
                              the newest landing gold, the rally's bracket
@@ -172,6 +182,9 @@ YggdrasilSystem/
                              hidden or stopped, CPU and render items per frame
     tools/gearwalk.tscn/.gd  every gear walked, stills per phase and the
                              frame either side of each boundary (review)
+    tools/band_card_probe.tscn/.gd the band's detail card: its content per
+                             kind of item, the clicks and keys, the action,
+                             and the band in the desktop click area
     tools/register_probe.tscn/.gd the register's rules, and shots of calm,
                              caution and critical in screenshots/register/
     tools/watchman_probe.tscn/.gd the watchman against the synthetic rally,

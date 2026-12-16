@@ -48,6 +48,7 @@ const WATCHMAN := preload("res://scenes/blocks/watchman.gd")
 const LAMPLIGHTER := preload("res://scenes/blocks/lamplighter.gd")
 const NERVIEWER_DOCK := preload("res://scenes/hull/nerviewer_dock.gd")
 const KEY_CARD := preload("res://scenes/hull/key_card.gd")
+const DETAIL_CARD := preload("res://scenes/hull/detail_card.gd")
 const Paths := preload("res://scripts/paths.gd")
 const Desk := preload("res://scripts/desk.gd")
 const Zen := preload("res://scripts/zen.gd")
@@ -95,6 +96,10 @@ var _lamplighter: SigilBlock
 var _rally_blocks: Array[SigilBlock] = []
 var _rally_alpha := 0.0
 var _key_card: Node2D
+## The band's detail card (YGG-45): a click on the band opens it.
+var _detail_card: Node2D
+## Whether the band showed an item at the last look, for the click area.
+var _band_up := false
 ## Zen's record (scripts/zen.gd): what the desk had before zen, so zen
 ## can hand it back exactly, and whether the desk has zen now. The desk
 ## hand's while it runs; this file reads only _seen, the copy the last
@@ -178,6 +183,9 @@ func _ready() -> void:
 	_dock_blocks()
 	_key_card = KEY_CARD.new()
 	add_child(_key_card)
+	_detail_card = DETAIL_CARD.new()
+	add_child(_detail_card)
+	Register.changed.connect(_on_register)
 	_update_passthrough()
 
 
@@ -712,6 +720,7 @@ const DISC_SIDES := 24
 
 func _update_passthrough() -> void:
 	var win := get_window()
+	_band_up = band_clickable() if hull else false
 	if not desktop:
 		win.mouse_passthrough_polygon = PackedVector2Array()
 		return
@@ -720,6 +729,17 @@ func _update_passthrough() -> void:
 	var rail_top: float = s.y * (1.0 - hull.RAIL)
 	var rail_low: float = rail_top + k * RAIL_STRIP
 	var loops: Array = [[Vector2(0, rail_top), Vector2(s.x, rail_top), Vector2(s.x, rail_low), Vector2(0, rail_low)]]
+	if band_clickable():
+		# The band takes clicks only while it shows an item (YGG-45): the
+		# click opens its detail card.
+		var b := band_rect()
+		loops.append([b.position * k, Vector2(b.end.x, b.position.y) * k, b.end * k, Vector2(b.position.x, b.end.y) * k])
+	if _detail_card and _detail_card.shown:
+		# The detail card takes clicks while up. A click outside it passes
+		# through to the desktop; the focus going with it closes the card
+		# (_notification).
+		var dc: Rect2 = _detail_card.rect()
+		loops.append([dc.position * k, Vector2(dc.end.x, dc.position.y) * k, dc.end * k, Vector2(dc.position.x, dc.end.y) * k])
 	if _key_card and _key_card.shown:
 		# The card takes clicks while it is up, so one on it puts it away.
 		var card: Rect2 = _key_card.rect()
@@ -848,6 +868,10 @@ func _save_prefs() -> void:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not _quitting:
 		_hand_back()
+	# A click elsewhere on the desktop (desktop mode) takes the focus: the
+	# detail card closes, as a click outside it does in a window.
+	elif what == NOTIFICATION_APPLICATION_FOCUS_OUT and _detail_card and _detail_card.shown:
+		set_detail_card(false)
 
 
 func _process(dt: float) -> void:
@@ -948,20 +972,71 @@ func set_key_card(on: bool) -> void:
 	_update_passthrough()
 
 
-## A click anywhere the cockpit takes one puts the key card away.
+## A click anywhere the cockpit takes one puts the key card away. With the
+## detail card up, a click on its action runs it and one outside closes it;
+## otherwise a click on the band opens the card on the band's item.
 func _unhandled_input(event: InputEvent) -> void:
-	if _key_card and _key_card.shown and event is InputEventMouseButton and event.pressed:
+	if not (event is InputEventMouseButton and event.pressed):
+		return
+	if _key_card and _key_card.shown:
 		set_key_card(false)
 		get_viewport().set_input_as_handled()
+		return
+	if event.button_index != MOUSE_BUTTON_LEFT:
+		return
+	if _detail_card and _detail_card.shown:
+		match _detail_card.hit(event.position):
+			"action":
+				_detail_card.act()
+			"outside":
+				set_detail_card(false)
+		get_viewport().set_input_as_handled()
+	elif band_clickable() and band_rect().has_point(event.position):
+		set_detail_card(true)
+		get_viewport().set_input_as_handled()
+
+
+## The band's rect in canvas coordinates.
+func band_rect() -> Rect2:
+	return hull.band.get_global_transform() * hull.band.rect()
+
+
+## Whether the band shows an item and can be clicked: the HUD up, an item on it.
+func band_clickable() -> bool:
+	return hud and hull.visible and not Register.shown().is_empty()
+
+
+## The detail card on the band's item, or away.
+func set_detail_card(on: bool) -> void:
+	if on:
+		var it := Register.shown()
+		if it.is_empty():
+			return
+		print("detail card: %s" % it.get("key", ""))
+		_detail_card.open(it)
+	else:
+		_detail_card.close()
+	_update_passthrough()
+
+
+## The band came or went: the click area follows it.
+func _on_register() -> void:
+	var up := band_clickable()
+	if up != _band_up:
+		_band_up = up
+		_update_passthrough()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if not event.is_pressed() or event.is_echo():
 		return
 	# While the card is up, any key puts it away and does nothing else, so
-	# Escape closes the card rather than the cockpit.
+	# Escape closes the card rather than the cockpit. The detail card too.
 	if _key_card.shown:
 		set_key_card(false)
+		return
+	if _detail_card and _detail_card.shown:
+		set_detail_card(false)
 		return
 	match event.keycode:
 		KEY_SLASH, KEY_F1:

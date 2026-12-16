@@ -498,6 +498,9 @@ class Feed:
 			line["roadmaps"] = self.roadmaps
 			line["waiting"] = self._waiting(waiting, projects)
 			line["inbox"] = {"open": int(inbox.get("open", 0)), "urgent": int(inbox.get("urgent", 0))}
+			urgent_items = self._urgent_items(inbox)
+			if urgent_items:
+				line["inbox"]["items"] = urgent_items
 			if self.stalls is not None:
 				line["stalls"] = self.stalls
 			line["teams"] = self._teams(open_rally, projects, brief) if open_rally else []
@@ -529,6 +532,33 @@ class Feed:
 	@staticmethod
 	def _in(projects, story):
 		return any(str(story).startswith(p + "-") for p in projects)
+
+	URGENT_KEPT = 5
+
+	def _urgent_items(self, inbox):
+		"""The urgent items, for the band's detail card (YGG-45): what each asks,
+		what it holds up, when and by whom, its record. Agent-written text,
+		passed through plain; at most URGENT_KEPT, in the inbox's order."""
+		out = []
+		for it in inbox.get("items") or []:
+			if not isinstance(it, dict) or not it.get("urgent") or it.get("closed"):
+				continue
+			holds = it.get("holds_up")
+			if isinstance(holds, dict):
+				holds = " ".join("%s %s" % (k, v) for k, v in holds.items())
+			by = it.get("raised_by") or {}
+			out.append({
+				"seq": int(it.get("seq", 0)),
+				"ask": str(it.get("ask") or ""),
+				"note": str(it.get("note") or ""),
+				"holds_up": str(holds or ""),
+				"at_ms": int(it.get("at_ms", 0)),
+				"raised_by": str(by.get("name") or by.get("team") or ""),
+				"item": str(it.get("item") or ""),
+			})
+			if len(out) >= self.URGENT_KEPT:
+				break
+		return out
 
 	def _waiting(self, waiting, projects):
 		rows = []

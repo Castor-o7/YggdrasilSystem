@@ -1,0 +1,4 @@
+[gd_scene format=3]
+[ext_resource type="Script" path="res://tools/band_card_probe.gd" id="1"]
+[node name="BandCardProbe" type="Node"]
+script = ExtResource("1")
