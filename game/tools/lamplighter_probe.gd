@@ -70,6 +70,15 @@ func _ready() -> void:
 	_check(_keys().is_empty() and not b.failing, "calm: nothing proposed, no rabbits")
 	var calm_lines: Array = dial.lines(true).map(func(l): return l[0])
 	_check(calm_lines == ["/TMP 4.1 / 16 GB · DISK 53%", "ON WATCH SPARKLING-PRONGHORN"], "calm: the gauges and who's on watch (%s)" % [calm_lines])
+	# YGG-60: hairline arcs on the ring; nothing breathes at the first report.
+	_check(dial.style == "arcs", "the lamps are arcs of the ring (Josh's pick)")
+	_check(dial._relit.is_empty(), "the first report only learns the lamps: nothing breathes")
+	var rib: PackedVector2Array = dial._ribbon(Vector2.ZERO, 100.0, 0.0, 0.2, 2.0)
+	var beyond := false
+	for p in rib:
+		if p.angle() > 0.2 + 0.001:
+			beyond = true
+	_check(rib.size() > 20 and beyond, "a lit lamp's glow has round ends, past its arc")
 	await _shot("calm")
 
 	# A dark lamp, and rally's own: only ci-local is the lamplighter's to raise.
@@ -87,6 +96,8 @@ func _ready() -> void:
 	# /tmp filling, then full; the disk filling.
 	_feed({}, 0.75, 0.5)
 	await _frames(4)
+	_check(dial._relit.has("ci-local") and dial._relit.has("rally"), "the lamps lit again breathe (%s)" % [dial._relit.keys()])
+	_check(not dial._relit.has("marshal"), "a lamp lit all along doesn't")
 	_check(_keys().get("lamp:tmp", [0])[0] == Register.CAUTION, "/tmp at 75%: caution")
 	_feed({}, 0.93, 0.95)
 	await _frames(4)
@@ -97,6 +108,8 @@ func _ready() -> void:
 	_feed({}, 0.2, 0.5)
 	await _frames(4)
 	_check(_keys().is_empty(), "all clear again: every proposal withdrawn")
+	await _seconds(dial.BREATH + 0.3)
+	_check(dial._relit.is_empty() and dial._breath_of("ci-local") == 0.0, "once: the breath is over and the lamp rests")
 
 	# The report goes stale: past two intervals it fails, with rabbits.
 	Rally.ingest({"kind": "state", "interval": 2.0, "service": {"up": true},
