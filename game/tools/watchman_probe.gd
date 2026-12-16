@@ -78,6 +78,23 @@ func _ready() -> void:
 	await _frames(6)
 	_check(not _keys().has("rally:roster-reader"), "no reader: cleared once a roster reads")
 
+	# YGG-47: a claim with no session isn't the quietest; long ages in days.
+	var inst: Node = null
+	for c in w.get_children():
+		if c.has_method("_quietest"):
+			inst = c
+	var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
+	var ses := {"count": 1, "working": 0, "names": ["near-newt"], "wake": "", "activity": "idle"}
+	Rally.ingest({"kind": "state", "interval": 30, "service": {"up": true}, "marshal": {"up": true},
+		"stalls": {"window_ms": 1800000, "rows": []},
+		"teams": [{"name": "gone-gar", "story": "RAL-144", "claim_since_ms": now_ms - 842 * 3600000,
+				"session": {"count": 0, "working": 0, "names": [], "wake": "", "activity": ""}},
+			{"name": "near-newt", "story": "RAL-9", "claim_since_ms": now_ms - 50 * 3600000, "session": ses}]})
+	await _frames(2)
+	var q: Array = inst._quietest() if inst != null else []
+	_check(q.size() > 0 and q[0] == "near-newt", "a sessionless claim is never the quietest (%s)" % [q])
+	_check(inst != null and inst._dur(q[1]) == "2D 02H", "the quietest's age past two days in days (%s)" % [inst._dur(q[1]) if inst != null else ""])
+
 	Rally.stop()
 	await _frames(4)
 	_check(_keys().is_empty(), "stopped: every proposal withdrawn")

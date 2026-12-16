@@ -235,6 +235,32 @@ func failing(section: String) -> bool:
 	return down_for(section) > 2.0 * interval
 
 
+## A `rally stalls` row in a few plain words, uppercase, for the tree and
+## the hull (YGG-47). An unknown row reads as its own words.
+const STALL_WORDS := {
+	"missed_check_in": "NO CHECK-IN",
+	"declared_blocked": "BLOCKED",
+	"out_of_work": "NO WORK LEFT",
+	"cant_be_woken_with_claim": "CAN'T BE WOKEN",
+	"every_team_waiting": "ALL WAITING",
+}
+static func stall_words(row: String) -> String:
+	return STALL_WORDS.get(row, row.replace("_", " ").to_upper())
+
+
+## An age, short: 45S, 7M, 2H 05M, and past two days 28D 22H (YGG-47).
+static func span(seconds: float) -> String:
+	var s := int(maxf(0.0, seconds))
+	if s < 60:
+		return "%dS" % s
+	var m := s / 60
+	if m < 60:
+		return "%dM" % m
+	if m < 48 * 60:
+		return "%dH %02dM" % [m / 60, m % 60]
+	return "%dD %02dH" % [m / 1440, (m / 60) % 24]
+
+
 ## What the hull may say about a section that is down: the reason the feed
 ## read (the service refused, Marshal timed out), or, when the feed itself
 ## is the fault, only that it is lost: its detail is for the help card.

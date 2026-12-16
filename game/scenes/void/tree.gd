@@ -862,7 +862,7 @@ func _subline(app) -> String:
 	if _sessionless(app):
 		return "NO SESSION · %s" % story
 	if not str(app.stall).is_empty():
-		var why := str(app.stall).replace("_", " ").to_upper()
+		var why := Rally.stall_words(str(app.stall))
 		return why if app.last_record <= 0.0 else "%s · %s" % [why, _span(now - app.last_record)]
 	if not story.is_empty():
 		if app.resting:
@@ -874,12 +874,9 @@ func _subline(app) -> String:
 	return "RUNNING" if app.running else "IDLE"
 
 
-## Whole minutes, as 7M or 2H 05M.
+## Whole minutes, as 7M or 2H 05M; past two days 28D 22H (Rally.span).
 static func _span(seconds: float) -> String:
-	var m := int(maxf(0.0, seconds) / 60.0)
-	if m < 60:
-		return "%dM" % m
-	return "%dH %02dM" % [m / 60, m % 60]
+	return "0M" if seconds < 60.0 else Rally.span(seconds)
 
 
 ## The local wall clock at a unix time, as 13:02.

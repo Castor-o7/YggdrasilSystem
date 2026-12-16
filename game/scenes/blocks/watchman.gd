@@ -81,7 +81,8 @@ func _quietest() -> Array:
 	var now := Time.get_unix_time_from_system()
 	for id in Rally.apps:
 		var team = Rally.apps[id]
-		if not team.alive or team.resting or team.claim_since <= 0.0:
+		# A claim with no session (YGG-46) isn't quiet: its owner has gone.
+		if not team.alive or team.resting or team.claim_since <= 0.0 or team.sessionless:
 			continue
 		var since: float = team.last_record if team.last_record > 0.0 else team.claim_since
 		var quiet := now - since
@@ -244,8 +245,4 @@ static func as_of(unix: float) -> String:
 
 
 static func _dur(s: float) -> String:
-	if s < 60.0:
-		return "%dS" % int(s)
-	if s < 3600.0:
-		return "%dM" % int(s / 60.0)
-	return "%dH%02d" % [int(s / 3600.0), int(fmod(s, 3600.0) / 60.0)]
+	return Rally.span(s)

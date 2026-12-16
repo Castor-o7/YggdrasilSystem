@@ -40,7 +40,7 @@ func _ready() -> void:
 	apps = Rally.apps
 	_check("a stalled team dims", tree._dim(apps["vibrant-gull"]))
 	_check("having dropped its claim, it has no bud", not tree._bud(apps["vibrant-gull"]))
-	_check("a stall's line gives its reason", tree._subline(apps["vibrant-gull"]).begins_with("MISSED CHECK IN"))
+	_check("a stall's line gives its reason", tree._subline(apps["vibrant-gull"]).begins_with("NO CHECK-IN"))
 	_check("the others neither dim nor lose their buds", _all(["deft-pelican", "steely-ridge", "balmy-earwig"], func(id): return tree._bud(apps[id]) and not tree._dim(apps[id])))
 
 	# A stalled claim (D3): the bud stays, its halo goes still on the cores.
@@ -228,6 +228,13 @@ func _ready() -> void:
 		and tree._bud(ended))
 	Rally.stop()
 	_check("spans read as minutes, then hours", tree._span(7 * 60) == "7M" and tree._span(125 * 60 + 30) == "2H 05M")
+	# YGG-47: past two days an age reads in days; stall rows in plain words.
+	_check("past two days, days and hours", tree._span((28 * 24 + 22) * 3600 + 41 * 60) == "28D 22H"
+		and tree._span(47 * 3600 + 59 * 60) == "47H 59M" and tree._span(48 * 3600) == "2D 00H")
+	_check("under a minute, no seconds on the tree", tree._span(30) == "0M")
+	_check("stall rows read as plain words", Rally.stall_words("cant_be_woken_with_claim") == "CAN'T BE WOKEN"
+		and Rally.stall_words("out_of_work") == "NO WORK LEFT" and Rally.stall_words("missed_check_in") == "NO CHECK-IN"
+		and Rally.stall_words("declared_blocked") == "BLOCKED" and Rally.stall_words("new_row") == "NEW ROW")
 
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
