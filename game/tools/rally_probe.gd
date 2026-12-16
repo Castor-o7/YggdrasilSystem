@@ -12,6 +12,7 @@ var _backlogs: Array = []
 var _records: Array = []
 var _stalls: Array = []
 var _failures: Array = []
+var _crews: Array = []
 
 
 func _ready() -> void:
@@ -20,6 +21,7 @@ func _ready() -> void:
 	Rally.records_added.connect(func(list: Array) -> void: _records.append_array(list))
 	Rally.stalled.connect(func(why: String) -> void: _stalls.append(why))
 	Rally.failed.connect(func(why: String) -> void: _failures.append(why))
+	Rally.crew_changed.connect(func(n: int) -> void: _crews.append(n))
 
 	_check(Rally.source_name == "none" and Rally.apps.is_empty() and Rally.source() == null,
 		"inert until told: no source, no teams, source_name none")
@@ -31,6 +33,8 @@ func _ready() -> void:
 	_voyage()
 	_restart()
 	_helper_dies()
+	_crew()
+	_voyage_day()
 	await _watchdog()
 	_failure()
 
@@ -196,6 +200,64 @@ func _helper_dies() -> void:
 	src.seek(30.0)
 	_check(_failures.size() == 2 and Rally.source_name == "none", "helper_dies: seeking into the death fails, sends no state")
 	_failures.clear()
+
+
+## The crew's pace (YGG-33): running_count(), last_activity(), crew_changed.
+func _crew() -> void:
+	var src := _play("calm")
+	_run_to(src, 1.0)
+	_check(Rally.running_count() == 1 and Rally.apps["balmy-earwig"].running,
+		"crew: calm runs one job, balmy-earwig's; sleek-moth rests and isn't counted (%d)" % Rally.running_count())
+	_check(absf(Rally.last_activity() - Time.get_unix_time_from_system()) < 1.0, "crew: while a team runs, its activity is now")
+	_check(Rally.apps["balmy-earwig"].last_ran > 0.0, "crew: a running team's last run is kept")
+	# Without a roster read the helper leaves `running` out: the last value holds.
+	var d := src.state_at(src.now())
+	for t in d["teams"]:
+		t.erase("running")
+		t.erase("session")
+	Rally.ingest(d)
+	_check(Rally.running_count() == 1, "crew: running held when a state line leaves it out")
+	src = _play("service_down")
+	_run_to(src, 10.0)
+	var before := Rally.running_count()
+	_run_to(src, 20.0)
+	_check(Rally.frozen and Rally.running_count() == before and before == 1,
+		"crew: the feed lost, the frozen picture keeps its count (%d, was %d)" % [Rally.running_count(), before])
+	_crews.clear()
+	Rally.stop()
+	_check(Rally.running_count() == 0 and _crews == [0], "crew: stop() counts none, and says so once (%s)" % [_crews])
+
+
+## Josh's demo of the voyage loop (M6): open, work, all idle, one resumes, close.
+func _voyage_day() -> void:
+	var src := _play("voyage_day")
+	_crews.clear()
+	_run_to(src, 2.0)
+	_check(Rally.running_count() == 0 and Rally.last_activity() == 0.0 and _alive_names().is_empty(),
+		"voyage_day: no rally yet, no crew, no activity")
+	_run_to(src, 10.0)
+	_check(Rally.running_count() == 4 and _crews == [4], "voyage_day: open, all four teams run (%d, %s)" % [Rally.running_count(), _crews])
+	_check("rally_opened" in _kinds(), "voyage_day: rally_opened")
+	_run_to(src, 40.0)
+	var seen := _records.size()
+	_check(Rally.running_count() == 0 and _crews == [4, 0], "voyage_day: all idle at 35 (%s)" % [_crews])
+	_check(absf(Rally.last_activity() - (src._epoch + SyntheticRallySource.DAY_IDLE_AT)) < 0.5,
+		"voyage_day: the last activity is when they stopped, 35 s (%.1f)" % (Rally.last_activity() - src._epoch))
+	_check(_alive_names().size() == 4 and Rally.apps["deft-pelican"].visible == 0 and Rally.apps["deft-pelican"].activity == "idle",
+		"voyage_day: idle teams stay on the tree, their sessions idle")
+	_run_to(src, 74.0)
+	_check(_records.size() == seen and Rally.running_count() == 0, "voyage_day: no records and no jobs while all idle")
+	_run_to(src, 80.0)
+	var pel: Rally.Team = Rally.apps["deft-pelican"]
+	_check(Rally.running_count() == 1 and pel.running and _crews == [4, 0, 1],
+		"voyage_day: deft-pelican alone resumes at 75 (%s)" % [_crews])
+	_run_to(src, 105.0)
+	_check(Rally.running_count() == 0 and absf(Rally.last_activity() - (src._epoch + SyntheticRallySource.DAY_DONE_AT)) < 7.5,
+		"voyage_day: idle again from 100 (%.1f)" % (Rally.last_activity() - src._epoch))
+	_run_to(src, 112.0)
+	_check("rally_closed" in _kinds() and not Rally.state["rally"]["open"] and _alive_names().is_empty(),
+		"voyage_day: the rally closes at 110, its teams leave")
+	_check(_crews == [4, 0, 1, 0], "voyage_day: crew_changed only when the count does (%s)" % [_crews])
 
 
 func _marshal_down() -> void:

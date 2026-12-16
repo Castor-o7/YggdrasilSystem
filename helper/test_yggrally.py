@@ -206,6 +206,30 @@ class StateTests(Fixture):
 		self.assertIn("unknown argument: roster", d["marshal"]["reason"])
 		self.assertTrue(d["teams"])
 		self.assertTrue(all("session" not in t for t in d["teams"]), "no session facts without a roster read")
+		self.assertTrue(all("running" not in t for t in d["teams"]), "running is unknown, not false, without a roster")
+
+	def test_last_ran_holds_through_idle_and_marshal_down(self):
+		svc = FakeService(routes())
+		busy = {"read_at": NOW, "sessions": [{"nickname": "deft-pelican", "wake": "channel", "declared": {"activity": "busy"}}]}
+		f = self.feed(svc, self.roster_cmd(busy))
+		f.tick_side_sources({"roster": True})
+		teams = {t["name"]: t for t in f.state(True)["teams"]}
+		pel = teams["deft-pelican"]
+		ran = pel["last_ran_ms"]
+		self.assertTrue(pel["running"])
+		self.assertLessEqual(abs(ran - yggrally.now_ms()), 5000)
+		self.assertNotIn("last_ran_ms", teams["steely-ridge"], "never seen running")
+		idle = {"read_at": NOW, "sessions": [{"nickname": "deft-pelican", "wake": "waiting", "declared": {"activity": "idle"}}]}
+		f.opts["roster"] = self.roster_cmd(idle)
+		f.tick_side_sources({"roster": True})
+		pel = {t["name"]: t for t in f.state(True)["teams"]}["deft-pelican"]
+		self.assertFalse(pel["running"])
+		self.assertEqual(pel["last_ran_ms"], ran, "idle keeps the time it last ran")
+		f.opts["roster"] = self.roster_cmd(fail="unknown argument: roster")
+		f.tick_side_sources({"roster": True})
+		pel = {t["name"]: t for t in f.state(True)["teams"]}["deft-pelican"]
+		self.assertNotIn("running", pel)
+		self.assertEqual(pel["last_ran_ms"], ran)
 
 	def test_wrong_certificate_sends_nothing(self):
 		svc = FakeService(routes())

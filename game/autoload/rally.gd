@@ -33,6 +33,9 @@ signal records_added(list: Array)
 signal event(kind: String, data: Dictionary)
 ## One coalesced line for everything missed while the feed was down.
 signal backlog(data: Dictionary)
+## The count of teams running a job changed (running_count(), YGG-33): the
+## drive's pace (M6, D6) and its idle, without polling.
+signal crew_changed(running: int)
 
 const STALL_INTERVALS := 6
 const RECORDS_KEPT := 32
@@ -59,6 +62,7 @@ class Team extends "res://autoload/workspace.gd".App:
 	var claim_since := 0.0    # unix seconds; 0 without a claim
 	var last_record := 0.0    # unix seconds of its newest record; 0 if none
 	var running := false      # a job of its own runs (a gate, a build)
+	var last_ran := 0.0       # unix seconds it was last seen running; 0 if never (YGG-33)
 	var resting := false
 	var stall := ""           # a `rally stalls` row, or ""
 	var wake := ""            # Marshal's wake: waiting, channel, busy, none
@@ -87,6 +91,7 @@ var _up := {}               # source ("service", ...) -> {up, reason, since}
 var _last_line := -1.0      # clock of the last line; below 0, none yet
 var _stalled := false
 var _lost_at := -1.0        # clock when the teams were lost; below 0, not lost
+var _crew := 0              # running_count() as crew_changed last said
 ## The feed is lost and the rally's last known picture holds, frozen (YGG-30,
 ## lucid-stag from Eva's NO SIGNAL: a display freezes on its last frame, it
 ## doesn't go blank). The teams still read as withered (alive false, the
@@ -163,6 +168,7 @@ func stop() -> void:
 	_set_down("service", "stopped", 0.0, true)
 	_lose_teams()
 	_thaw()
+	_count_crew()
 	changed.emit()
 
 
@@ -244,6 +250,46 @@ func feed_fault() -> String:
 	if _source == null or s.get("up", false) or not s.get("feed", false):
 		return ""
 	return str(s.get("reason", ""))
+
+
+## The crew's pace (YGG-33, M6): how many teams are running a job now.
+## Counts the teams in the rally's picture (alive, or held while the feed is
+## lost and the tree frozen, YGG-30) that aren't resting. While Marshal is
+## down a team's `running` holds its last known value.
+func running_count() -> int:
+	var n := 0
+	for team in _crew_teams():
+		if team.running:
+			n += 1
+	return n
+
+
+## The newest activity across the same teams, in unix seconds: now while any
+## runs, else the latest of each one's last run and last record; 0 if none.
+## For the drive's idle (M6): every team idle past a window.
+func last_activity() -> float:
+	var at := 0.0
+	for team in _crew_teams():
+		if team.running:
+			return Time.get_unix_time_from_system()
+		at = maxf(at, maxf(team.last_ran, team.last_record))
+	return at
+
+
+func _crew_teams() -> Array:
+	var out := []
+	for id in apps:
+		var team: Team = apps[id]
+		if (team.alive or team.held) and not team.resting:
+			out.append(team)
+	return out
+
+
+func _count_crew() -> void:
+	var n := running_count()
+	if n != _crew:
+		_crew = n
+		crew_changed.emit(n)
 
 
 ## Unix seconds the section was last read good, for "as of"; 0 if never.
@@ -334,7 +380,12 @@ func _ingest_teams(list: Array) -> void:
 		team.part = int(raw.get("part", 0))
 		team.claim_since = float(raw.get("claim_since_ms", 0)) / 1000.0
 		team.last_record = float(raw.get("last_record_ms", 0)) / 1000.0
-		team.running = bool(raw.get("running", false))
+		# Left out while the roster can't be read: the last known value holds.
+		if raw.has("running"):
+			team.running = bool(raw["running"])
+		team.last_ran = maxf(team.last_ran, float(raw.get("last_ran_ms", 0)) / 1000.0)
+		if team.running:
+			team.last_ran = maxf(team.last_ran, now)
 		team.resting = bool(raw.get("resting", false))
 		team.stall = str(raw.get("stall", ""))
 		team.succeeds = str(raw.get("succeeds", ""))
@@ -367,6 +418,7 @@ func _ingest_teams(list: Array) -> void:
 			team.cpu = 0.0
 	_lost_at = -1.0
 	_thaw()
+	_count_crew()
 
 
 func _ingest_records(list: Array) -> void:

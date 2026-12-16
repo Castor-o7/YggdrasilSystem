@@ -25,6 +25,15 @@ extends RallySource
 ##                 so Rally's own watchdog stalls too. At FAULT_END it is back,
 ##                 as a respawn with --after: a state line, the missed
 ##                 records and one backlog line, its need.was null (YGG-24).
+##   voyage_day    Josh's demo of the voyage loop (M6, YGG-33): the rally opens
+##                 at 5 s and all four teams run; at DAY_IDLE_AT every team goes
+##                 idle (no jobs, no records); at DAY_RESUME_AT deft-pelican
+##                 alone resumes, until DAY_DONE_AT; the rally closes at
+##                 DAY_CLOSE_AT. The idle stretch is 40 s: the drive's idle
+##                 window must be shorter, or the scenario run with `speed`.
+##
+## Every team sends `last_ran_ms` once it has been seen running, as the
+## helper does (YGG-33).
 ##
 ## seek(t) jumps to a moment, sending that moment's state and no events.
 
@@ -34,7 +43,13 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day"]
+const DAY_OPEN_AT := 5.0
+const DAY_IDLE_AT := 35.0
+const DAY_RESUME_AT := 75.0
+const DAY_DONE_AT := 100.0
+const DAY_CLOSE_AT := 110.0
+const DAY_RESUMES := "deft-pelican"
 const DIED := "the rally helper exited; restarting it in 2 s"
 const RESTART_AT := 20.0
 const HEAD0 := 3418
@@ -126,7 +141,32 @@ func _marshal_up(t: float) -> bool:
 
 
 func _rally_open(t: float) -> bool:
-	return scenario != "voyage" or (t >= 5.0 and t < 80.0)
+	match scenario:
+		"voyage":
+			return t >= 5.0 and t < 80.0
+		"voyage_day":
+			return t >= DAY_OPEN_AT and t < DAY_CLOSE_AT
+	return true
+
+
+## Whether a team runs a job at t.
+func _running(e: Array, t: float) -> bool:
+	if scenario == "voyage_day":
+		if not _rally_open(t):
+			return false
+		return t < DAY_IDLE_AT or (e[0] == DAY_RESUMES and t >= DAY_RESUME_AT and t < DAY_DONE_AT)
+	return e[4] and not (e[0] == "vibrant-gull" and _gull_quiet(t))
+
+
+## A team's last run at t, in ms; -1 if it hasn't been seen running.
+func _last_ran_ms(e: Array, t: float) -> int:
+	if _running(e, t):
+		return _ms(t)
+	if scenario != "voyage_day" or t < DAY_OPEN_AT:
+		return -1
+	if e[0] == DAY_RESUMES and t >= DAY_DONE_AT:
+		return _ms(DAY_DONE_AT)
+	return _ms(minf(t, DAY_IDLE_AT))
 
 
 func _need(t: float) -> bool:
@@ -149,6 +189,8 @@ func _script_events() -> Array:
 			return [[25.0, "need_set"], [55.0, "need_cleared"]]
 		"voyage":
 			return [[5.0, "rally_opened"], [30.0, "need_set"], [40.0, "need_cleared"], [80.0, "rally_closed"]]
+		"voyage_day":
+			return [[DAY_OPEN_AT, "rally_opened"], [DAY_CLOSE_AT, "rally_closed"]]
 	return []
 
 
@@ -175,6 +217,8 @@ func _live_teams(t: float) -> Array:
 	var out := []
 	for e in TEAMS:
 		if e[0] == "vibrant-gull" and _gull_quiet(t):
+			continue
+		if scenario == "voyage_day" and not _running(e, t):
 			continue
 		out.append(e)
 	return out
@@ -231,7 +275,7 @@ func state_at(t: float) -> Dictionary:
 		d["service"] = {"up": true, "commit": "6640f4b", "read_at_ms": _ms(t)}
 		var open := _rally_open(t)
 		d["rally"] = {"open": open, "name": NAME, "projects": ["DSM"],
-			"opened_at_ms": _ms(5.0) if scenario == "voyage" else _ms(-OPENED_AGO)}
+			"opened_at_ms": _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-OPENED_AGO)}
 		d["ledger"] = {"head": HEAD0 + int(floor(t / RECORD_EVERY))}
 		d["roadmaps"] = [{"prefix": "DSM", "done": 14, "total": 22, "cleared": true}]
 		d["waiting"] = {"count": 2, "rows": [
@@ -271,21 +315,26 @@ func _teams_at(t: float) -> Array:
 		var e: Array = TEAMS[i]
 		var quiet: bool = e[0] == "vibrant-gull" and _gull_quiet(t)
 		var name: String = _name_of(e[0], t)
-		var team := {"name": name, "running": e[4] and not quiet, "resting": false,
+		var runs := _running(e, t)
+		var team := {"name": name, "running": runs, "resting": false,
 			"first_record_ms": _ms(-OPENED_AGO + 60.0 * i),
 			"last_record_ms": _last_record_ms(e[0], t), "stall": "missed_check_in" if quiet else ""}
+		var ran := _last_ran_ms(e, t)
+		if ran >= 0:
+			team["last_ran_ms"] = ran
 		if name != e[0]:
 			team["succeeds"] = e[0]
 		if not quiet:
 			team["story"] = e[1]
 			team["part"] = e[2]
-			team["claim_since_ms"] = _ms(-60.0 * e[3]) if scenario != "voyage" else _ms(5.0)
+			team["claim_since_ms"] = _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-60.0 * e[3])
+		var idle: bool = quiet or (scenario == "voyage_day" and not runs)
 		if _marshal_up(t):
-			team["session"] = {"count": e[5], "working": 0 if quiet else e[5],
-				"wake": "waiting" if quiet else "channel", "activity": "idle" if quiet else "working",
+			team["session"] = {"count": e[5], "working": 0 if idle else e[5],
+				"wake": "waiting" if idle else "channel", "activity": "idle" if idle else "working",
 				"names": [name]}
 		out.append(team)
-	if t < PARKS_AT and scenario != "voyage":
+	if t < PARKS_AT and not scenario in ["voyage", "voyage_day"]:
 		out.append({"name": "sleek-moth", "story": "", "resting": true, "first_record_ms": _ms(-OPENED_AGO),
 			"last_record_ms": _ms(-20.0 * 60), "session": {"count": 1, "working": 0, "wake": "waiting", "activity": "idle"}})
 	return out

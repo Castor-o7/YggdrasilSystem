@@ -539,6 +539,18 @@ Workspace's apps do. With Marshal down and the service up, the name
 holds and the session facts keep their last value. A team withers for
 good only when a good read no longer lists it.
 
+**The crew's pace** (YGG-33, M6 "the voyage loop"). The drive reads two
+numbers and one signal. `running_count()` is how many teams run a job
+now. It counts the teams in the rally's picture that aren't resting: those
+`alive`, or `held` in the frozen tree, so a lost feed holds its count.
+`last_activity()` is the newest activity across those teams, in unix
+seconds. It is now while any runs; otherwise it is the latest of each
+team's `last_ran` (when it was last seen running) and `last_record`; 0 if
+none. `crew_changed(running)` fires only when the count changes, and
+`stop()` sends 0. A team's `last_ran` only moves forward, and it outlasts
+a helper respawn. While Marshal is down the helper leaves `running` out,
+and Rally holds each team's last known value rather than read it as idle.
+
 **For the instruments**, `state` holds the last good value of each
 section, as the feed sent it. `up(section)`, `reason(section)` and
 `age(section)` say whether its source is up, why not, and how long ago
@@ -561,7 +573,7 @@ text.
      "inbox":{"open", "urgent"},
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
      "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
-               "last_record_ms", "running", "resting", "stall", "succeeds"?,
+               "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
                "session"?:{"count", "working", "wake", "activity", "names"}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms"},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
@@ -664,6 +676,12 @@ rally 0xC, with a state line every 2 s and a record every 7 s:
   until 45 s, as a dead helper says nothing. Then it comes back as a
   respawn with `--after` would: a state line, the missed records and one
   backlog line whose `need.was` is null.
+- `voyage_day`: Josh's demo of the voyage loop (YGG-33). The rally opens
+  at 5 s and all four teams run. At 35 s every team goes idle: no jobs, no
+  records, their sessions idle. At 75 s deft-pelican alone resumes, until
+  100 s. The rally closes at 110 s. The idle stretch is 40 s, so the
+  drive's idle window must be shorter for the demo, or the scenario must
+  run at a `speed` above 1.
 
 **Failure** (YGG-19, 01-data-feed.md). A section whose source has been
 down more than two intervals is `failing(section)`: the instrument that

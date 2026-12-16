@@ -217,6 +217,7 @@ class Feed:
 		self.head = None           # the newest record seq read
 		self.last_record = {}      # team -> at_ms of its newest record seen
 		self.first_record = {}     # team -> at_ms of its oldest record seen
+		self.last_ran = {}         # team -> ms it was last seen running (YGG-33)
 		self.roster = None         # last good roster, as marshal-shim prints it
 		self.marshal = {"up": False, "reason": "not read yet"}
 		self.stalls = None
@@ -538,7 +539,7 @@ class Feed:
 		sessions = (self.roster or {}).get("sessions", []) if self.marshal.get("up") else None
 		out = []
 		for name in names:
-			t = {"name": name, "running": False,
+			t = {"name": name,
 				"resting": str(declared.get(name, {}).get("status", "")) == "resting",
 				"stall": stall.get(name, "")}
 			if name in self.first_record:
@@ -564,6 +565,12 @@ class Feed:
 				# A team is working while a session declares anything but idle
 				# (docs/stalls.md, rally's own rule).
 				t["running"] = bool(working)
+				if working:
+					self.last_ran[name] = now_ms()
+			# Without a roster read `running` is unknown, and left out: Rally
+			# holds the team's last known value rather than read it as idle.
+			if name in self.last_ran:
+				t["last_ran_ms"] = self.last_ran[name]
 			out.append(t)
 		return out
 
