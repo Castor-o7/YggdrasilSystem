@@ -5,8 +5,11 @@ extends Node2D
 ## helper/lamplighter_health.py writes and yggrally passes through.
 ##
 ##   outer ring   one lamp per daemon, in the report's order from twelve
-##                o'clock: gold while lit, a hollow frame-coloured ring when
-##                dark. No amber: the dark itself is the tell (D1).
+##                o'clock, drawn as part of the ring's own script (YGG-60):
+##                hairline marks, not discs. Lit, a thin mark in `light`
+##                with a soft glow of the same; out, the mark gone thin and
+##                faintly caution-tinted, or a gap; a lamp lit again
+##                breathes once. `style` picks the mark (see _lamp).
 ##   arcs ring    two gauges, /tmp on the left half and / on the right, each
 ##                a dim track filled in `light` to how full it is.
 ##   centre       LAMPLIGHTER, lit / N, and ALL LIT or how many are dark.
@@ -28,6 +31,13 @@ extends Node2D
 const OWNER := "lamplighter"
 const LINES := 3
 const LAMP_R := 3.5
+## The lamps' mark (YGG-60): "arcs", a short segment of the outer hairline,
+## is Josh's pick "for now". _lamp matches on it, so another mark goes in
+## as one case: the ticks and runes drawn for him are in commit 92d4b37
+## (branch ygg/YGG-60-variants).
+static var style := "arcs"
+const BREATH := 1.6               # seconds a re-lit lamp breathes, once
+const LAMP_ARC := deg_to_rad(9.0)
 const GAUGE_GAP := deg_to_rad(6.0)    # at twelve and six, between the halves
 const GHOST := 0.35
 ## Lamps the watchman already raises (rally unreachable, marshal unreachable).
@@ -39,6 +49,8 @@ const DISK_CAUTION := 0.90
 var block: SigilBlock
 var _ghost := false
 var _proposed: Dictionary = {}
+var _was_up: Dictionary = {}      # lamp name -> up, as last drawn
+var _relit: Dictionary = {}       # lamp name -> msec it came back
 
 
 func _ready() -> void:
@@ -51,10 +63,14 @@ func _process(_dt: float) -> void:
 	# The report can cross into failing between lines: look for it here.
 	if active() and quiet() != _ghost:
 		_on_rally()
+	# A re-lit lamp's one breath is drawn frame by frame, then it rests.
+	if not _relit.is_empty():
+		queue_redraw()
 
 
 func _on_rally() -> void:
 	_propose()
+	_note_relit()
 	var failing := active() and quiet()
 	_ghost = failing
 	if block != null and block.failing != failing:
@@ -148,10 +164,7 @@ func _draw() -> void:
 	for i in n:
 		var a := -PI / 2.0 + TAU * float(i) / float(n)
 		var at := c + Vector2(cos(a), sin(a)) * (R - 1.0)
-		if bool(ls[i].get("up", false)):
-			draw_circle(at, LAMP_R, Palette.dim(gold, 0.9 * fade))
-		else:
-			draw_arc(at, LAMP_R, 0.0, TAU, 16, Palette.dim(frame, 0.9 * fade), 1.2, true)
+		_lamp(c, R - 1.0, a, bool(ls[i].get("up", false)), _breath_of(str(ls[i].get("name", ""))), fade)
 	# The gauges, on the arcs ring: /tmp up the left half, / up the right.
 	var r := block.ring_radius("arcs")
 	for side in [["tmp", 1.0], ["disk", -1.0]]:
@@ -187,6 +200,73 @@ func _draw() -> void:
 	for line in lines(live):
 		draw_string(font, Vector2(c.x - R + 8.0, y), _fit(font, line[0], 2.0 * R - 16.0, 9), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
 		y += 13.0
+
+
+## A lamp that has come back since the last draw breathes once (YGG-60).
+## The first report only learns which are lit: nothing breathes at start.
+func _note_relit() -> void:
+	var first := _was_up.is_empty()
+	for l in lamps():
+		var name := str(l.get("name", ""))
+		var up := bool(l.get("up", false))
+		if not first and up and _was_up.get(name, true) == false:
+			_relit[name] = Time.get_ticks_msec()
+		_was_up[name] = up
+
+
+## 0 at rest; through one breath, rising to 1 and back.
+func _breath_of(name: String) -> float:
+	if not _relit.has(name):
+		return 0.0
+	var t := float(Time.get_ticks_msec() - int(_relit[name])) / 1000.0 / BREATH
+	if t >= 1.0:
+		_relit.erase(name)
+		return 0.0
+	return sin(PI * t)
+
+
+## One lamp at angle `a` on the hairline of radius `r` about `c`. Lit: a
+## thin mark in `light` over a soft, wider glow of the same, with round
+## ends, swelling through a breath. Out: a gap held by two faint end ticks,
+## tinted toward caution.
+func _lamp(c: Vector2, r: float, a: float, up: bool, breath: float, fade: float) -> void:
+	var light := Palette.color("light")
+	var out := Palette.color("caution").lerp(Palette.hull_frame(), 0.45)
+	var glow := Palette.dim(light, (0.10 + 0.22 * breath) * fade)
+	var line := Palette.dim(light, (0.78 + 0.22 * breath) * fade)
+	var halo_w := 3.5 + 3.0 * breath
+	match style:
+		_:   # "arcs"
+			var h := LAMP_ARC * 0.5
+			if up:
+				draw_colored_polygon(_ribbon(c, r, a - h, a + h, halo_w * 0.5), glow)
+				draw_arc(c, r, a - h, a + h, 12, line, 1.3, true)
+			else:
+				for e in [a - h, a + h]:
+					var v := Vector2(cos(e), sin(e))
+					draw_line(c + v * (r - 2.5), c + v * (r + 1.5), Palette.dim(out, 0.5 * fade), 0.8, true)
+
+
+## An arc ribbon of half-width `w` about radius `r` from `a0` to `a1`, with
+## round ends: the glow's outline, so it never ends square.
+static func _ribbon(c: Vector2, r: float, a0: float, a1: float, w: float) -> PackedVector2Array:
+	var pts := PackedVector2Array()
+	const N := 10
+	for k in N + 1:
+		var a := lerpf(a0, a1, float(k) / N)
+		pts.append(c + Vector2(cos(a), sin(a)) * (r + w))
+	var e1 := c + Vector2(cos(a1), sin(a1)) * r
+	for k in range(1, N):
+		var t := a1 + PI * float(k) / N
+		pts.append(e1 + Vector2(cos(t), sin(t)) * w)
+	for k in N + 1:
+		var a := lerpf(a1, a0, float(k) / N)
+		pts.append(c + Vector2(cos(a), sin(a)) * (r - w))
+	var e0 := c + Vector2(cos(a0), sin(a0)) * r
+	for k in range(1, N):
+		var t := a0 + PI + PI * float(k) / N
+		pts.append(e0 + Vector2(cos(t), sin(t)) * w)
+	return pts
 
 
 ## [text, colour] for each line under the disc, at most LINES.
