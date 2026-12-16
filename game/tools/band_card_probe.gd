@@ -41,6 +41,23 @@ func _key(main: Node, code: Key) -> void:
 	main._unhandled_key_input(ev)
 
 
+## A fake rally script in user://, its body after the shebang.
+func _fake(name: String, body: String) -> String:
+	var path := ProjectSettings.globalize_path("user://fake-rally-%s.sh" % name)
+	var f := FileAccess.open(path, FileAccess.WRITE)
+	f.store_string("#!/bin/sh\n" + body)
+	f.close()
+	OS.execute("chmod", ["+x", path])
+	return path
+
+
+## Until the card's launch has finished (or 10 s).
+func _settled(card: Node2D) -> void:
+	var t0 := Time.get_ticks_msec()
+	while (card.launching() or card.outcome.begins_with("opening")) and Time.get_ticks_msec() - t0 < 10000:
+		await _frames(1)
+
+
 func _rows(d: Dictionary) -> Dictionary:
 	var out := {}
 	for r in d["rows"]:
@@ -101,19 +118,33 @@ func _ready() -> void:
 	main._notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 	_check(not card.shown, "focus going elsewhere (a desktop click) closes it")
 
-	# The action: with no --window installed it says so and launches nothing.
+	# The action, always against fake rallies: the probe never opens a real
+	# viewer window (on Josh's display, with RAL-208 installed).
+	# No --window: the card says so and launches nothing.
+	card.rally_cmd = _fake("no-window", "case \"$*\" in *--help*) echo '  --browser'; exit 0;; esac\nexit 9\n")
+	card._window = -1
 	_click(main, main.band_rect().get_center())
 	_click(main, card.action_rect().get_center())
-	var waited := 0
-	while (card.outcome == "" or card.outcome.ends_with("…")) and waited < 600:
-		await _frames(1)
-		waited += 1
-	var help := []
-	OS.execute("rally", ["view", "--help"], help, true)
-	if "--window" in "".join(help):
-		_check(card.outcome.begins_with("opened in Rally") or card.outcome.begins_with("Rally couldn't"), "the action ran rally view --window: %s" % card.outcome)
-	else:
-		_check(card.outcome.contains("not installed") and card.outcome.contains("inbox/4242"), "no --window yet: the card says so (%s)" % card.outcome)
+	await _settled(card)
+	_check(card.outcome.contains("not installed") and card.outcome.contains("inbox/4242"), "no --window: the card says so (%s)" % card.outcome)
+	_key(main, KEY_ESCAPE)
+	# --window there: it runs with --at inbox/4242 and reports it opened.
+	var log_at := ProjectSettings.globalize_path("user://fake-rally.args")
+	card.rally_cmd = _fake("window", "case \"$*\" in *--help*) echo '  --window'; exit 0;; esac\necho \"$*\" > '%s'\necho '{\"window\": 1}'\n" % log_at)
+	card._window = -1
+	_click(main, main.band_rect().get_center())
+	_click(main, card.action_rect().get_center())
+	await _settled(card)
+	_check(card.outcome == "opened in Rally: inbox/4242" and FileAccess.get_file_as_string(log_at).strip_edges() == "view --window --at inbox/4242",
+		"--window: rally view --window --at inbox/4242 (%s)" % card.outcome)
+	# A failure: the reason from stderr.
+	card.rally_cmd = _fake("fail", "case \"$*\" in *--help*) echo '  --window'; exit 0;; esac\necho 'rally: the viewer did not answer' >&2\nexit 1\n")
+	card._window = -1
+	_click(main, card.action_rect().get_center())
+	await _settled(card)
+	_check(card.outcome.contains("couldn't open it (1)") and card.outcome.contains("did not answer"), "a failure says why: %s" % card.outcome)
+	card.rally_cmd = "rally"
+	card._window = -1
 	_key(main, KEY_A)
 	_check(not card.shown, "any key closes it")
 

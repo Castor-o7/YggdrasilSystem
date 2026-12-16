@@ -225,8 +225,10 @@ func _height() -> float:
 ## 2 s, but a rally that stayed in the foreground must not freeze the
 ## cockpit). One launch at a time: another click while one runs is refused,
 ## and the card says so. Past LAUNCH_SLOW the card stops waiting and says
-## the window is Rally's now; the process is left to itself.
-const LAUNCH_SLOW := 8.0
+## the window is Rally's now; the process is left to itself. The first open
+## after a rally update restarts the viewer and takes up to ~21 s (jade-
+## blenny, RAL-208); later ones 1.5 s, a reuse 0.04 s.
+const LAUNCH_SLOW := 25.0
 
 ## The rally command and how long to wait on it (a probe uses a fake).
 var rally_cmd := "rally"
@@ -241,7 +243,7 @@ func act() -> void:
 		queue_redraw()
 		return
 	_route = route
-	outcome = "opening Rally…"
+	outcome = "opening Rally… (the first open can take 20 s)"
 	queue_redraw()
 	if _window < 0:
 		_spawn("help", ["view", "--help"])
