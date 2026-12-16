@@ -328,6 +328,11 @@ class ProbeTests(Fixture):
 		f = self.feed(svc, self.roster_cmd(fail="x"))
 		self.assertEqual(f.probe(), [], "the first read only seeds")
 		self.assertEqual(f.head, 100)
+		seeded = [r for r in RECORDS if json.loads(r["record"])["body"]["change"] in yggrally.TICKER][-yggrally.SEED_TICKER:]
+		self.assertEqual([r["seq"] for r in f.unsent], [r["seq"] for r in seeded],
+			"the newest ticker records go out at start, so the ticker isn't blank (YGG-49)")
+		self.assertEqual(f.events, [], "and raise no events")
+		f.unsent = []
 		self.assertEqual(f.last_record["steely-ridge"], NOW - 0 * 1000)
 		records.append(record(101, "merge", "deft-pelican", commit="fec64ee0123456789"))
 		records.append(record(102, "annotate", "deft-pelican"))
@@ -577,8 +582,11 @@ class ProcessTests(Fixture):
 			"--config", svc.pairing(), "--roster", self.roster_cmd(fail="x"), "--rally", "/nonexistent"],
 			stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 		first = json.loads(p.stdout.readline())
+		seed = json.loads(p.stdout.readline())
 		second = json.loads(p.stdout.readline())
-		self.assertEqual((first["kind"], second["kind"]), ("state", "state"))
+		# The first state, then the ticker's seed (YGG-49), then the next state.
+		self.assertEqual((first["kind"], seed["kind"], second["kind"]), ("state", "records", "state"))
+		self.assertTrue(0 < len(seed["records"]) <= yggrally.SEED_TICKER)
 		p.stdout.close()
 		try:
 			p.wait(timeout=10)

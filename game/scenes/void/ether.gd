@@ -156,6 +156,8 @@ static func _fade(z: float) -> float:
 
 ## The hull's text stays clear (YGG-48): a current fades out as it nears
 ## an instrument or its caption, so no ribbon runs through the words.
+## Known limit: the fade is taken at each of a ribbon's POINTS, so a long
+## segment whose two ends both lie outside a rect can still clip its corner.
 const HUSH_MARGIN := 14.0
 const HUSH_FEATHER := 36.0
 func _quiet_rects() -> Array[Rect2]:

@@ -72,6 +72,7 @@ REQUEST_DEADLINE = 30.0    # a whole request
 MAX_REPLY = 16 * 1024 * 1024
 EXPORT_PAGES = 5           # pages of 200 records read in one probe at most
 SEED_RECORDS = 600         # records read at start, for each team's last record
+SEED_TICKER = 5            # of those, the newest ticker records sent at start (YGG-49)
 LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
 STALL_WINDOW_MS = 30 * 60 * 1000   # until GAPS_NEEDED gaps exist
 STALL_WINDOW_MIN = 15 * 60 * 1000
@@ -265,8 +266,13 @@ class Feed:
 
 	# The ledger's tail. Returns the new ticker records, oldest first. The
 	# first read only learns the recent past (each team's last record, the
-	# gaps), unless --after N asked for what came after N.
+	# gaps), unless --after N asked for what came after N. It also queues
+	# the newest SEED_TICKER ticker records of that past in `unsent`, so a
+	# restarted cockpit's ticker isn't blank (YGG-49). They raise no events:
+	# a landing seen again at start is history, not news.
 	def probe(self):
+		seeding = self.head is None and self.gap is None
+		past = []
 		if self.head is None:
 			top = self.service.get("/v1/export?after=%d" % (2 ** 62))
 			head = int(top["head"]["seq"])
@@ -289,6 +295,8 @@ class Feed:
 				r = self._note(seq, rec)
 				if seq > known:
 					fresh.append(r)
+				elif seeding and r["change"] in TICKER:
+					past.append(r)
 				after = seq
 			head = int(page["head"]["seq"])
 			if after >= head or not page.get("records"):
@@ -296,6 +304,8 @@ class Feed:
 		if after < head and self.gap is not None:
 			self.gap["truncated"] = True   # too far behind to page through
 		self.head = max(after, head)
+		if past:
+			self.unsent.extend(past[-SEED_TICKER:])
 		ticker = [r for r in fresh if r["change"] in TICKER]
 		for r in ticker:
 			self._event_of(r)
