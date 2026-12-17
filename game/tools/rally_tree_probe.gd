@@ -367,6 +367,7 @@ func _ready() -> void:
 		_check("crowded ends: still nearest its own, at most a step (%s)" % [near_res[1]], near_res[0])
 
 	_transitions(tree)
+	_sap(tree)
 
 	print("rally_tree_probe: %d checks, %d failed" % [_checks, _failed])
 	get_tree().quit(1 if _failed > 0 else 0)
@@ -595,4 +596,46 @@ func _transitions(tree: Node2D) -> void:
 		last_g = b.growth
 	_check("leaving: the caption fades before the stem draws back", not retract_first)
 	_check("the stem draws back into the trunk, then the branch is gone", shrank and not tree._branches.has("ash-owl"))
+	Rally.stop()
+
+
+## YGG-66: the sap. Pulses by activity, light by CPU, still when idle; a
+## stuck claim's bud cools unless its CPU holds it warm; the trunk sums.
+func _sap(tree: Node2D) -> void:
+	Rally.stop()
+	Rally.apps.clear()
+	tree.set_source(Workspace, false)
+	var src := Rally.use_synthetic("effort")
+	tree.set_source(Rally, true)
+	src.seek(5.0)
+	for i in 120:
+		tree._sync(0.1)
+		tree._lay_out()
+	var br: Dictionary = tree._branches
+	var hard = br.get("deft-pelican")
+	var steady = br.get("steely-ridge")
+	var busy = br.get("balmy-earwig")
+	var stuck = br.get("vibrant-gull")
+	var idle = br.get("idle-ibis")
+	_check("every effort team has a branch", hard and steady and busy and stuck and idle)
+	if not (hard and steady and busy and stuck and idle):
+		return
+	_check("pulse rate follows activity (%.2f > %.2f > %.2f)" % [hard.rate, busy.rate, steady.rate],
+		hard.rate > busy.rate and busy.rate > steady.rate and steady.rate > 0.0)
+	_check("light follows CPU (%.2f > %.2f > %.2f)" % [hard.glow, steady.glow, busy.glow],
+		hard.glow > steady.glow and steady.glow > busy.glow and busy.glow >= tree.SAP_FLOOR * 0.95)
+	_check("an idle team is still (%.3f, %.3f)" % [idle.glow, idle.rate], idle.glow < 0.01 and idle.rate < 0.01)
+	_check("a claim with no activity for 24 min cools (%.2f)" % [stuck.cool], stuck.cool > 0.85)
+	_check("one working doesn't (%.2f)" % [hard.cool], hard.cool == 0.0)
+	_check("a team without a claim never cools", idle.cool == 0.0)
+	var team = Rally.apps["vibrant-gull"]
+	var was: float = team.stuck_since
+	team.stuck_since = 0.0
+	_check("only the helper's stuck_since cools a bud (CPU held, or unknown)", tree._cool_of(team) == 0.0)
+	team.stuck_since = was
+	_check("the trunk carries the crew's sum, lit and pulsing (%.2f, %.2f)" % [tree._trunk_glow, tree._trunk_rate],
+		tree._trunk.visible and tree._trunk_glow > tree.SAP_FLOOR and tree._trunk_rate > hard.rate)
+	var s0: float = hard.sap
+	tree._sync(0.5)
+	_check("its pulses move root to tip", not is_equal_approx(hard.sap, s0))
 	Rally.stop()

@@ -79,6 +79,27 @@ var _rally := false
 ## Below the bough shader's bead threshold (0.08): a team's warmth from
 ## recent records, with no job running, shows no sap.
 const RALLY_REST_HEAT := 0.07
+## The sap (YGG-66, voyage 0xE Leg 1): light rises root to tip in pulses.
+## Their rate is the team's activity (active_frac: from PULSE_MIN to
+## PULSE_MAX pulses a second at the tip), their light its process-tree
+## CPU (CPU_FULL cores is full; a working team never below SAP_FLOOR). A
+## team doing nothing is still. A claim with no activity for STUCK_AFTER
+## seconds (the helper's rule, YGG-71) cools: its bud goes from gold
+## toward the frame over COOL_OVER,
+## and its sap thins with it. The trunk carries the sum of every branch.
+## The pulse is a slow, wide swell (Josh's pick; the bead and the train
+## drawn for him are on ygg/YGG-66-variants).
+const PULSE_MIN := 0.08
+const PULSE_MAX := 0.5
+const CPU_FULL := 2.0
+const SAP_FLOOR := 0.5
+const STUCK_AFTER := 300.0
+const COOL_OVER := 1200.0
+const TRUNK_CPU_FULL := 4.0
+var _trunk: Line2D
+var _trunk_glow := 0.0
+var _trunk_rate := 0.0
+var _trunk_sap := 0.0
 ## Per-app drawing state, keyed by app id.
 var _branches: Dictionary[String, Branch] = {}
 var _font: Font
@@ -144,6 +165,11 @@ class Branch:
 	var caution := false           # the second line in caution (no session), now and before
 	var caution_old := false
 	var cap_k := 0.0               # the caption, faded out to change sides or give way
+	# YGG-66, the sap: its light and pulse rate (pulses a second at the
+	# tip), eased; and how far a stuck claim's bud has cooled, 0..1.
+	var glow := 0.0
+	var rate := 0.0
+	var cool := 0.0
 	var flip_shown := false        # the side it stands on now
 	var nudge := Vector2.ZERO      # its nudge, eased
 
@@ -167,6 +193,14 @@ func _ready() -> void:
 	_mat.set_shader_parameter("light_color", Palette.color("light"))
 	_mat.set_shader_parameter("gold_color", Palette.color("core"))
 	add_to_group("hud_quiet")
+	_trunk = Line2D.new()
+	_trunk.name = "Trunk"
+	_trunk.material = _mat
+	_trunk.texture_mode = Line2D.LINE_TEXTURE_STRETCH
+	_trunk.width = BOUGH_PX
+	_trunk.set_instance_shader_parameter("bare", 1.0)
+	_trunk.set_instance_shader_parameter("sap_glow", 0.0)
+	add_child(_trunk)
 	_crown = Node2D.new()
 	_crown.name = "Crown"
 	_crown.draw.connect(_draw_crown)
@@ -285,7 +319,17 @@ func _sync(dt: float) -> void:
 		b.heat = lerpf(b.heat, want_heat, 1.0 - exp(-dt / HEAT_TAU))
 		# The bead advances by its speed each frame, so a change of pace
 		# never moves it; it only walks faster.
-		b.sap = fmod(b.sap + (0.06 + 0.22 * b.heat) * dt, 1.0)
+		if _effort(app) and alive_now:
+			var e := _sap_of(app)
+			var ease := 1.0 - exp(-dt / HEAT_TAU)
+			b.glow = lerpf(b.glow, e.x, ease)
+			b.rate = lerpf(b.rate, e.y, ease)
+			b.cool = lerpf(b.cool, _cool_of(app), ease)
+			b.sap = fmod(b.sap + b.rate * dt, 1.0)
+		else:
+			b.glow = move_toward(b.glow, 0.0, dt / HEAT_TAU)
+			b.cool = move_toward(b.cool, 0.0, dt / HEAT_TAU)
+			b.sap = fmod(b.sap + (0.06 + 0.22 * b.heat) * dt, 1.0)
 		if alive_now:
 			b.life = minf(1.0, b.life + dt / (WITHER * 0.5))
 			b.growth = minf(1.0, b.growth + dt / GROW)
@@ -536,9 +580,39 @@ func _sessionless(app) -> bool:
 	return _rally and app.get("sessionless") == true
 
 
+## Rally mode with the helper's effort for this team (YGG-66).
+func _effort(app) -> bool:
+	return _rally and app != null and app.get("has_effort") == true
+
+
+## A team's sap: x its light, y its pulse rate (pulses a second); zero
+## when it does nothing.
+func _sap_of(app) -> Vector2:
+	var cpu: float = clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0)
+	var act: float = app.active_frac
+	if act <= 0.0 and cpu < 0.05:
+		return Vector2.ZERO
+	var light := lerpf(SAP_FLOOR, 1.0, cpu) * (1.0 - 0.8 * _cool_of(app))
+	return Vector2(light, lerpf(PULSE_MIN, PULSE_MAX, act))
+
+
+## How far a stuck claim has cooled: 0 unless the helper calls it stuck
+## (effort.stuck_since_ms, its one rule, shared with the watchman disc:
+## a claim, quiet STUCK_AFTER seconds, CPU known and low, not resting),
+## then from 0 to 1 over COOL_OVER after it became stuck.
+func _cool_of(app) -> float:
+	if not _effort(app) or app.stuck_since <= 0.0:
+		return 0.0
+	var since: float = Time.get_unix_time_from_system() - app.stuck_since - STUCK_AFTER
+	return clampf(since / COOL_OVER, 0.0, 1.0)
+
+
 ## The heat the halo and the sap follow: the app's CPU, or in rally mode
-## the team's, held under the bead's threshold unless a job runs.
+## the team's, held under the bead's threshold unless a job runs. With
+## the helper's effort, the team's process-tree CPU.
 func _heat_of(app) -> float:
+	if _effort(app):
+		return clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0)
 	var h := clampf(app.cpu, 0.0, 1.0)
 	if _rally and not app.running:
 		h = minf(h, RALLY_REST_HEAT)
@@ -691,11 +765,44 @@ func _lay_out() -> void:
 		bough.set_instance_shader_parameter("active", b.bud_k)
 		bough.set_instance_shader_parameter("hidden", b.dim_k)
 		bough.set_instance_shader_parameter("sap", b.sap)
+		bough.set_instance_shader_parameter("sap_glow", b.glow if _effort(app) or b.glow > 0.0 else -1.0)
+	_lay_trunk(get_process_delta_time())
 	_redraw_crown_if_changed()
 	# Captions are placed on the settled tree: never mid-glide.
 	if _place_due and not _gliding():
 		_place_due = false
 		_placed = _place_labels()
+
+
+## The trunk's sap: the sum of every branch's (YGG-66), rising from the
+## root to the OS node. Still when the crew is.
+func _lay_trunk(dt: float) -> void:
+	var glow := 0.0
+	var rate := 0.0
+	var cpu := 0.0
+	for entry in _laid:
+		var b: Branch = entry[1]
+		var app = entry[2]
+		if not _effort(app) or not app.alive:
+			continue
+		cpu += app.effort_cpu
+		rate += b.rate
+		glow = maxf(glow, b.glow)
+	if glow > 0.0:
+		glow = lerpf(SAP_FLOOR, 1.0, clampf(cpu / TRUNK_CPU_FULL, 0.0, 1.0))
+	var ease := 1.0 - exp(-dt / HEAT_TAU)
+	_trunk_glow = lerpf(_trunk_glow, glow, ease)
+	_trunk_rate = lerpf(_trunk_rate, clampf(rate, 0.0, 1.0), ease)
+	if _trunk_glow < 0.005 and glow == 0.0:
+		_trunk_glow = 0.0
+	_trunk_sap = fmod(_trunk_sap + _trunk_rate * dt, 1.0)
+	_trunk.visible = _trunk_glow > 0.0
+	if _trunk.visible:
+		_trunk.points = PackedVector2Array([_root, _os])
+		_trunk.set_instance_shader_parameter("sap", _trunk_sap)
+		_trunk.set_instance_shader_parameter("sap_glow", _trunk_glow)
+		_trunk.set_instance_shader_parameter("near", 0.6)
+		_trunk.set_instance_shader_parameter("px_width", _trunk.width)
 
 
 ## Any branch on its way to its slot.
@@ -752,7 +859,7 @@ func _redraw_crown_if_changed() -> void:
 		sig.append([app.id, app.name, (pts[-1] / TIP_STEP).round(), b.growth >= 1.0, b.twigs.duplicate(),
 			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02), _subline(app),
 			snappedf(b.show, 0.02), snappedf(b.bud_k, 0.02), snappedf(b.dim_k, 0.02), snappedf(b.plate_k, 0.02),
-			snappedf(b.sub_mix, 0.02), snappedf(b.cap_k, 0.02), b.flip_shown, b.nudge.round()])
+			snappedf(b.sub_mix, 0.02), snappedf(b.cap_k, 0.02), b.flip_shown, b.nudge.round(), snappedf(b.cool, 0.02)])
 	if sig != _signature:
 		_signature = sig
 		_place_due = true
@@ -862,12 +969,16 @@ func _draw_crown() -> void:
 		# is drawn with the cores instead: it keeps its bud, but not its
 		# breath (D3), and the stillness is the tell.
 		# The bud and the plain tip cross-fade (YGG-68).
+		# A stuck claim's bud cools toward the frame, its halo thinning
+		# (YGG-66): a stall read without words.
 		var lit := bud * (1.0 - dim) * show
 		if lit > 0.0:
-			c.draw_circle(tip, 9.0 * k, Palette.dim(gold, 0.10 * lit))
+			var warm := gold.lerp(frame, b.cool)
+			var halo := lit * (1.0 - 0.6 * b.cool)
+			c.draw_circle(tip, 9.0 * k, Palette.dim(warm, 0.10 * halo))
 			if lift > 0.0:
-				_glow(tip, (36.0 + 8.0 * lift) * k, Palette.dim(gold, (0.5 + 0.05 * lift) * lift * lit))
-			c.draw_circle(tip, 4.5 * k, Palette.dim(Palette.emit(gold, 0.5), 0.22 * lit))
+				_glow(tip, (36.0 + 8.0 * lift) * k, Palette.dim(warm, (0.5 + 0.05 * lift) * lift * halo))
+			c.draw_circle(tip, 4.5 * k, Palette.dim(Palette.emit(warm, 0.5), 0.22 * halo))
 		var plain := (1.0 - bud) * show
 		if plain > 0.0:
 			if lift > 0.0:
@@ -1377,4 +1488,5 @@ func _draw_cores() -> void:
 			_stilled_halo(pts[-1], entry[6], on * b.dim_k)
 		# A held bud (the frozen picture) dims with its branch: last known, not lit.
 		var k := b.life if _held(app) else 1.0
-		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(gold, 1.0), 0.95 * k * on))
+		var warm := gold.lerp(Palette.color("frame"), b.cool)
+		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(warm, 1.0 - 0.5 * b.cool), 0.95 * k * on))
