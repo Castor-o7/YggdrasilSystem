@@ -432,12 +432,13 @@ class Feed:
 				self.cpu = {}
 
 	@staticmethod
-	def _stuck(effort, claimed, resting, now):
+	def _stuck(effort, claimed, resting, now, waiting=False):
 		"""effort.stuck_since_ms, its last activity, while the team is stuck
 		(YGG-71); None otherwise. Unknown CPU isn't stuck: a long command and
-		a hang look the same without it."""
+		a hang look the same without it. Nor is a team parked in a Marshal
+		wait (YGG-73): it's waiting on someone, the operator or a peer."""
 		last = effort.get("last_activity_ms")
-		if not claimed or resting or last is None or "cpu" not in effort:
+		if not claimed or resting or waiting or last is None or "cpu" not in effort:
 			return None
 		if now - last < STUCK_AFTER_MS or effort["cpu"] >= STUCK_CPU:
 			return None
@@ -807,7 +808,11 @@ class Feed:
 				t["running"] = bool(working)
 				if mine:
 					t["effort"] = self._effort(name, mine)
-					stuck = self._stuck(t["effort"], bool(c), t["resting"], now_ms())
+					# A session parked in a Marshal wait (recorded.waiting, wake
+					# "waiting") is waiting on someone, not stuck (YGG-73).
+					waiting = any(bool((s.get("recorded") or {}).get("waiting")) or s.get("wake") == "waiting"
+						for s in mine)
+					stuck = self._stuck(t["effort"], bool(c), t["resting"], now_ms(), waiting)
 					if stuck is not None:
 						t["effort"]["stuck_since_ms"] = stuck
 				if working:

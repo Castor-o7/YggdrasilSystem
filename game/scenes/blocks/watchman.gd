@@ -246,9 +246,12 @@ func _lines(rows: Array, service: bool) -> Array:
 			out.append(["%s · READ @%s" % [story, str(row["read_commit"]).left(7)], gold])
 		else:
 			out.append(["%s · WAITING %s" % [story, _dur(float(row.get("age_ms", 0)) / 1000.0)], dim])
+	# The name only (YGG-73): the tree already gives this team an age on its
+	# own line (since its last ledger record, or since its claim), another
+	# clock than the activity one. One age on the screen; the ring sweeps it.
 	var s := stuck()
 	if not s.is_empty():
-		out.append(["STUCK %s %s" % [str(s[0]).to_upper(), _dur(s[1])], Palette.dim(Palette.color("caution"), 0.8)])
+		out.append(["STUCK %s" % str(s[0]).to_upper(), Palette.dim(Palette.color("caution"), 0.8)])
 	return out.slice(0, LINES)
 
 

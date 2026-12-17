@@ -811,11 +811,16 @@ token only once the certificate matches. It never touches the viewer's
   `effort` is absent with `session`: no roster read, or no session.
   `stuck_since_ms` (YGG-71) is the one stuck rule, read by both the
   watchman's disc and the sap's bud: present, as the team's last
-  activity, while it holds a claim, isn't resting, has had no activity
-  for 5+ min, and its CPU is known and under 0.2 cores (unknown CPU
-  isn't stuck: a long command and a hang look the same without it).
-  The disc's last line names the longest-stuck team, "STUCK STEELY-RIDGE
-  42M", or nothing; it replaced QUIETEST. The disc's outer ring reads the
+  activity, while it holds a claim, isn't resting, isn't parked in a
+  Marshal wait (any session `recorded.waiting` or wake "waiting": it's
+  waiting on someone, YGG-73), has had no activity for 5+ min, and its
+  CPU is known and under 0.2 cores (unknown CPU isn't stuck: a long
+  command and a hang look the same without it).
+  The disc's last line names the longest-stuck team, "STUCK STEELY-RIDGE",
+  or nothing; it replaced QUIETEST. It gives no age (YGG-73): the tree's
+  line already gives that team one, from the ledger (since its last
+  record, beside a stall reason) or its claim, and a tool-use age beside
+  it would be a second clock. The disc's outer ring reads the
   same rule: calm with nobody stuck, else that team's time stuck over
   the stall window, warm at its end. The cpu time field is
   `cpu_at_ms` (was `cpu_read_ms`: it's when, not how long).

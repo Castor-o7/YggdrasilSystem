@@ -42,7 +42,7 @@ func _ready() -> void:
 	await _still("none")
 	_set_stuck({"deft-pelican": now_ms - 7.0 * 60000.0})
 	lines = _texts()
-	_check(_any(lines, "STUCK DEFT-PELICAN 7M"), "one stuck: named, with how long (%s)" % [lines])
+	_check(_texts().has("STUCK DEFT-PELICAN"), "one stuck: named, no second clock beside the tree's (%s)" % [lines])
 	await _frames(2)
 	var window := float(Rally.state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
 	var want_sweep := (7.0 * 60.0 - 300.0) / window
@@ -50,7 +50,7 @@ func _ready() -> void:
 	await _still("one")
 	_set_stuck({"deft-pelican": now_ms - 7.0 * 60000.0, "steely-ridge": now_ms - 42.0 * 60000.0})
 	lines = _texts()
-	_check(_any(lines, "STUCK STEELY-RIDGE 42M") and not _any(lines, "DEFT-PELICAN"), "two stuck: the longest (%s)" % [lines])
+	_check(lines.has("STUCK STEELY-RIDGE") and not _any(lines, "DEFT-PELICAN"), "two stuck: the longest (%s)" % [lines])
 	await _frames(2)
 	_check(_dial()._sweep >= 1.0, "two stuck: the longest is past the window, the ring full and warm (%.2f)" % _dial()._sweep)
 	await _still("longest")
@@ -85,6 +85,18 @@ func _ready() -> void:
 		_check(got == want, "live: the disc names %s, the helper's longest stuck %s (%s)" % [
 			got if got != "" else "nobody", want if want != "" else "nobody", lines])
 		_check((want == "") == (_dial()._stall_sweep() < 0.0), "live: the ring agrees with the line (sweep %.2f)" % _dial()._stall_sweep())
+		# YGG-73: a team parked in a Marshal wait is waiting on someone, not
+		# stuck, whatever its quiet; and the disc gives no second clock.
+		var parked := []
+		for t in Rally.state["teams"]:
+			var ses = t.get("session")
+			if ses is Dictionary and str(ses.get("wake", "")) == "waiting":
+				parked.append(str(t["name"]))
+				_check(t.get("effort", {}).get("stuck_since_ms") == null,
+					"live: %s is parked in a Marshal wait, so not stuck" % t["name"])
+		print("  live: parked in a Marshal wait: %s" % [parked])
+		var aged := lines.filter(func(l): return str(l).begins_with("STUCK ") and str(l).split(" ").size() != 2)
+		_check(aged.is_empty(), "live: the disc's STUCK line carries no age (%s)" % [lines])
 		await _still("live")
 	Rally.stop()
 	print("stuck_probe: %d checks, %d failed" % [_checks, _fails])

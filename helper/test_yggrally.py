@@ -214,6 +214,7 @@ class StateTests(Fixture):
 		self.assertIsNone(st({"last_activity_ms": now - 400000}, True, False, now), "unknown CPU: can't tell, not stuck")
 		self.assertIsNone(st(dict(quiet, last_activity_ms=now - 299000), True, False, now), "under 5 min: not yet")
 		self.assertIsNone(st({"cpu": 0.0}, True, False, now), "no activity clock: not judged")
+		self.assertIsNone(st(quiet, True, False, now, waiting=True), "parked in a Marshal wait: waiting on someone, not stuck")
 
 	def test_stuck_on_the_state_line(self):
 		now = yggrally.now_ms()
@@ -230,6 +231,12 @@ class StateTests(Fixture):
 		teams = {t["name"]: t for t in f.state(True)["teams"]}
 		self.assertEqual(teams["deft-pelican"]["effort"].get("stuck_since_ms"), now - 600000)
 		self.assertNotIn("stuck_since_ms", teams["steely-ridge"]["effort"], "no claim (and resting): not stuck")
+		for parked in ({"recorded": {"waiting": True}}, {"wake": "waiting"}):
+			self.roster_cmd({"read_at": now, "sessions": [dict({"nickname": "deft-pelican", "session_id": "s1",
+				"declared": {"activity": "idle", "last_activity_at": now - 600000}}, **parked)]})
+			f.tick_side_sources({"roster": True})
+			teams = {t["name"]: t for t in f.state(True)["teams"]}
+			self.assertNotIn("stuck_since_ms", teams["deft-pelican"]["effort"], "parked %s: not stuck" % parked)
 
 	def test_effort_survives_a_failing_cpu_reader(self):
 		f = self.feed(FakeService(routes()), self.roster_cmd({"read_at": NOW, "sessions": [
