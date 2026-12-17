@@ -192,7 +192,10 @@ YggdrasilSystem/
                              leaves a faint tick at the band's edge, no text
     scenes/hull/ledger_rail.gd the rail as the ledger while a rally runs
                              (YGG-8): a tick per record, verifies in cool,
-                             the newest landing gold, the rally's bracket
+                             the newest landing gold; the voyage's done /
+                             total and %, with a hairline under it
+                             that fills left to right (YGG-75; it was a
+                             bracket over the rally's ticks)
     scenes/hull/inscription.gd  Inscription: the verse strips rasterized near
                              display size and laid along the middle ring as
                              textured quads (replaced the text ring 2026-09-09)

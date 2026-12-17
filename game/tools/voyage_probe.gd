@@ -95,10 +95,12 @@ func _cases() -> void:
 	src.seek(2.0)
 	await _frames(4)
 	_check(ledger._voyage() == "VOYAGE %s · 100%%" % before, "closed: the last rally has arrived (%s)" % ledger._voyage())
+	_check(is_equal_approx(ledger._voyage_frac(), 1.0), "closed: the hairline is full (%.2f)" % ledger._voyage_frac())
 	await _still("closed_before")
 	src.seek(6.0)
 	await _frames(4)
 	_check(ledger._voyage() == "VOYAGE %s · 0%%" % ours, "reopened, fresh: 0%%, no n/0 (%s)" % ledger._voyage())
+	_check(ledger._voyage_frac() == 0.0, "fresh: the hairline is empty (%.2f)" % ledger._voyage_frac())
 	await _still("fresh")
 	var honest := true
 	var samples := 0
@@ -112,9 +114,10 @@ func _cases() -> void:
 		var done := int(frac.get_slice("/", 0))
 		var total := int(frac.get_slice("/", 1))
 		var pct := int(text.get_slice("·", 2).strip_edges().trim_suffix("%"))
-		honest = honest and total > 0 and pct == (100 * done) / total
+		honest = honest and total > 0 and pct == (100 * done) / total \
+			and is_equal_approx(ledger._voyage_frac(), float(done) / float(total))
 		samples += 1
-	_check(honest and samples > 5, "open: the pct is floor(100·done/total) as it stands (%d readings)" % samples)
+	_check(honest and samples > 5, "open: the pct is floor(100·done/total) as it stands, and the hairline done/total (%d readings)" % samples)
 	src.seek(50.0)
 	await _frames(4)
 	var open: String = ledger._voyage()
@@ -124,22 +127,27 @@ func _cases() -> void:
 	src.seek(85.0)
 	await _frames(4)
 	_check(ledger._voyage() == "VOYAGE %s · 100%%" % ours, "closed: 100%%, whatever was left open (%s)" % ledger._voyage())
+	_check(is_equal_approx(ledger._voyage_frac(), 1.0), "closed: the hairline is full (%.2f)" % ledger._voyage_frac())
 	await _still("closed")
 	Rally.stop()
 
 
-## Windowed: the rail's right end, as screenshots/voyage/<name>.png.
+## Windowed: the rail's right end, as screenshots/voyage/<name>.png, then
+## the whole width of the bottom, <name>_wide.png, for where the hairline
+## sits against the trunk.
 func _still(name: String) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	var ledger: Node2D = _main.get_node("Hull").ledger
 	await _frames(12)
 	await RenderingServer.frame_post_draw
 	var img := get_viewport().get_texture().get_image()
 	var dir := ProjectSettings.globalize_path("res://../screenshots/voyage")
 	DirAccess.make_dir_recursive_absolute(dir)
-	var y := int(_main.get_node("Hull").ledger.y)
+	var y := int(ledger.y)
 	var w := img.get_width()
 	img.get_region(Rect2i(w - 520, y - 30, 520, 80)).save_png("%s/%s.png" % [dir, name])
+	img.get_region(Rect2i(0, y - 120, w, 170)).save_png("%s/%s_wide.png" % [dir, name])
 
 
 func _frames(n: int) -> void:

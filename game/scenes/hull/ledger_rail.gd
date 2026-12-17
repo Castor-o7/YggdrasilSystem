@@ -9,9 +9,10 @@ extends Node2D
 ##   a verify      taller, in `cool`
 ##   the newest    landing (a merge): taller still, in gold, until the next
 ##                 one; gold is for what is live, so only one
-##   the rally     a bracket over the ticks since it opened (open-ended at the
-##                 left if that is off the rail), its roadmap's done / total
-##                 at the right end
+##   the voyage    the open rally's done / total and percent at the right
+##                 end, with a hairline under it that fills left to right as it
+##                 goes (YGG-75; it was a bracket over the rally's ticks,
+##                 which read as a frame, not progress)
 ##   under it      the ledger head, the last records' verbs (never their
 ##                 notes), the roadmap's percent; with the service down, how
 ##                 long ago it was read
@@ -131,37 +132,7 @@ func _draw() -> void:
 			draw_line(Vector2(x, top), Vector2(x, top + TICK[1]), Palette.dim(cool, 0.7 * dim), 1.0, true)
 		else:
 			draw_line(Vector2(x, top), Vector2(x, top + TICK[0]), Palette.dim(frame, (0.4 if kind != "" else 0.22) * dim), 1.0, true)
-	_draw_bracket(Palette.dim(light, 0.45 * dim))
 	_draw_ticker(service, light, gold)
-
-
-## Over the ticks since the rally opened, from the first seen record at or
-## after its opening; open-ended at the left when that is off the rail.
-func _draw_bracket(col: Color) -> void:
-	var rally: Dictionary = Rally.state.get("rally", {})
-	if not bool(rally.get("open", false)):
-		return
-	var opened := float(rally.get("opened_at_ms", 0))
-	# The opening is on the rail only if a record from before it was seen:
-	# otherwise the rally began among records this session never read.
-	var first := -1
-	var before := false
-	for seq in _seen:
-		if float(_seen[seq]["at_ms"]) < opened:
-			before = true
-		elif first < 0 or seq < first:
-			first = seq
-	var left := MARGIN
-	var closed := false
-	if before and first > 0 and x_of(first) > MARGIN:
-		left = x_of(first) - PITCH * 0.5
-		closed = true
-	var right := frame_size.x - MARGIN + PITCH * 0.5
-	var by := y - 10.0
-	draw_line(Vector2(left, by), Vector2(right, by), col, 1.0, true)
-	draw_line(Vector2(right, by), Vector2(right, y - 3.0), col, 1.0, true)
-	if closed:
-		draw_line(Vector2(left, by), Vector2(left, y - 3.0), col, 1.0, true)
 
 
 func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
@@ -178,7 +149,11 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 	if pct != "":
 		var w := font.get_string_size(pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 11).x
 		draw_string(font, Vector2(right - w, base), pct, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Palette.dim(light, 0.6))
-		right -= w + 24.0
+		right -= w
+		# Under the counter, its own width: the words fill as it goes (Josh's
+		# pick, YGG-75).
+		_draw_hairline(Vector2(right, base + 6.0), w, _voyage_frac(), light)
+		right -= 24.0
 	var seqs := _seen.keys()
 	seqs.sort()
 	var parts := PackedStringArray()
@@ -192,6 +167,27 @@ func _draw_ticker(service: bool, light: Color, gold: Color) -> void:
 		parts.remove_at(parts.size() - 1)
 		text = " · ".join(parts)
 	draw_string(font, Vector2(left, base), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Palette.dim(light, 0.45))
+
+
+## The voyage hairline (YGG-75): a dim track of `w` px from `at`, lit from
+## its left end to `frac` of it. Clear of the trunk and the ticker: it sits
+## on the counter's own line, inside the counter's reserved run.
+func _draw_hairline(at: Vector2, w: float, frac: float, light: Color) -> void:
+	draw_line(at, at + Vector2(w, 0.0), Palette.dim(light, 0.18), 1.0, true)
+	if frac > 0.0:
+		draw_line(at, at + Vector2(w * clampf(frac, 0.0, 1.0), 0.0), Palette.dim(light, 0.6), 1.0, true)
+
+
+## How far the voyage has come, 0..1, as the counter reads it: done over
+## total as it stands, 0 for a fresh rally, 1 in berth (the last arrived).
+func _voyage_frac() -> float:
+	var r: Dictionary = Rally.state.get("rally", {})
+	if not r.get("open", false):
+		return 1.0
+	var v = r.get("voyage")
+	if not v is Dictionary or int(v.get("total", 0)) <= 0:
+		return 0.0
+	return clampf(float(v.get("done", 0)) / float(v.get("total", 1)), 0.0, 1.0)
 
 
 ## The open rally's own stories (YGG-65), as the helper counts them from
