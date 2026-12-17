@@ -36,6 +36,11 @@ were (YGG-60).
   - sparkling-pronghorn: the per-session process-tree CPU, read safely and cheaply.
 
 ## Leg 2: why (the constellation)
+> **Josh, 12-16, on the three sketches (arc, meridian, orbit): "nix the waypoints entirely, they
+> are too busy."** No waypoints or threads are drawn. "Why" is the branch's one-line hover (YGG-72).
+> The Rally leg tag (RAL-212) stays for the ledger and `rally brief`. What follows is the original
+> plan, kept for the record.
+
 - **Waypoints:** the voyage's legs are faint stars along the ship's heading above the crown, each
   a small glyph.
 - **Threads:** each working branch draws a hairline thread up to the leg its story serves. You can
