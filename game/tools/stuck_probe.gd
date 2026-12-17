@@ -37,14 +37,22 @@ func _ready() -> void:
 	_set_stuck({})
 	var lines := _texts()
 	_check(not _any(lines, "STUCK") and not _any(lines, "QUIETEST"), "none stuck: no line, no filler (%s)" % [lines])
+	await _frames(2)
+	_check(_dial()._stall_sweep() < 0.0 and _dial()._sweep < 0.0, "none stuck: the ring is calm, no sweep (%.2f)" % _dial()._sweep)
 	await _still("none")
 	_set_stuck({"deft-pelican": now_ms - 7.0 * 60000.0})
 	lines = _texts()
 	_check(_any(lines, "STUCK DEFT-PELICAN 7M"), "one stuck: named, with how long (%s)" % [lines])
+	await _frames(2)
+	var window := float(Rally.state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
+	var want_sweep := (7.0 * 60.0 - 300.0) / window
+	_check(absf(_dial()._sweep - want_sweep) < 0.01, "one stuck: the ring sweeps its 2 min stuck over the %.0f min window (%.3f, want %.3f)" % [window / 60.0, _dial()._sweep, want_sweep])
 	await _still("one")
 	_set_stuck({"deft-pelican": now_ms - 7.0 * 60000.0, "steely-ridge": now_ms - 42.0 * 60000.0})
 	lines = _texts()
 	_check(_any(lines, "STUCK STEELY-RIDGE 42M") and not _any(lines, "DEFT-PELICAN"), "two stuck: the longest (%s)" % [lines])
+	await _frames(2)
+	_check(_dial()._sweep >= 1.0, "two stuck: the longest is past the window, the ring full and warm (%.2f)" % _dial()._sweep)
 	await _still("longest")
 
 	Rally.use_helper()
@@ -76,6 +84,7 @@ func _ready() -> void:
 				got = l.get_slice(" ", 1)
 		_check(got == want, "live: the disc names %s, the helper's longest stuck %s (%s)" % [
 			got if got != "" else "nobody", want if want != "" else "nobody", lines])
+		_check((want == "") == (_dial()._stall_sweep() < 0.0), "live: the ring agrees with the line (sweep %.2f)" % _dial()._stall_sweep())
 		await _still("live")
 	Rally.stop()
 	print("stuck_probe: %d checks, %d failed" % [_checks, _fails])

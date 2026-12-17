@@ -99,10 +99,11 @@ func _ready() -> void:
 	await _frames(6)
 	_check(not _keys().has("rally:roster-reader"), "no reader: cleared once a roster reads")
 
-	# YGG-47: a claim with no session isn't the quietest; long ages in days.
+	# YGG-47, by YGG-71's stuck rule: a claim with no session has no effort,
+	# so it's never stuck; long ages in days.
 	var inst: Node = null
 	for c in w.get_children():
-		if c.has_method("_quietest"):
+		if c.has_method("_stall_sweep"):
 			inst = c
 	var now_ms := int(Time.get_unix_time_from_system() * 1000.0)
 	var ses := {"count": 1, "working": 0, "names": ["near-newt"], "wake": "", "activity": "idle"}
@@ -112,9 +113,10 @@ func _ready() -> void:
 				"session": {"count": 0, "working": 0, "names": [], "wake": "", "activity": ""}},
 			{"name": "near-newt", "story": "RAL-9", "claim_since_ms": now_ms - 50 * 3600000, "session": ses}]})
 	await _frames(2)
-	var q: Array = inst._quietest() if inst != null else []
-	_check(q.size() > 0 and q[0] == "near-newt", "a sessionless claim is never the quietest (%s)" % [q])
-	_check(inst != null and inst._dur(q[1]) == "2D 02H", "the quietest's age past two days in days (%s)" % [inst._dur(q[1]) if inst != null else ""])
+	var q: Array = inst.stuck() if inst != null else ["?"]
+	_check(q.is_empty(), "a sessionless claim is never stuck (%s)" % [q])
+	_check(inst != null and inst._sweep < 0.0 and inst._stall_sweep() < 0.0, "nobody stuck: the ring is calm")
+	_check(inst != null and inst._dur(50.0 * 3600.0 + 120.0) == "2D 02H", "an age past two days in days (%s)" % [inst._dur(50.0 * 3600.0 + 120.0) if inst != null else ""])
 
 	# Josh's ruling (YGG-61): every team waiting is the ship's and goes on the
 	# band; a team's own row never does.

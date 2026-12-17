@@ -815,7 +815,9 @@ token only once the certificate matches. It never touches the viewer's
   for 5+ min, and its CPU is known and under 0.2 cores (unknown CPU
   isn't stuck: a long command and a hang look the same without it).
   The disc's last line names the longest-stuck team, "STUCK STEELY-RIDGE
-  42M", or nothing; it replaced QUIETEST. The cpu time field is
+  42M", or nothing; it replaced QUIETEST. The disc's outer ring reads the
+  same rule: calm with nobody stuck, else that team's time stuck over
+  the stall window, warm at its end. The cpu time field is
   `cpu_at_ms` (was `cpu_read_ms`: it's when, not how long).
   proc_cpu.py ships beside yggrally (build.sh, build_app.sh).
 - `rally stalls` every 60 s, after the state line so that it never

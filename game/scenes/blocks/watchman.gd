@@ -5,10 +5,12 @@ extends Node2D
 ##   arcs ring    one arc per submission waiting, oldest first from twelve
 ##                o'clock; `light` until the watchman has read it, then gold.
 ##                An unread arc older than OLD thickens; colour stays for read.
-##   outer ring   the stall clock: how far the quietest claimed team is into
+##   outer ring   the stall clock (YGG-71): how long the longest-stuck team
+##                has been stuck (the helper's one rule, `stuck()`), against
 ##                the stall window (Rally's `stalls.window_ms`, which adapts,
-##                roadmap answer 13). At the end of it that team has stalled;
-##                the sweep is the one hairline that warms to caution then.
+##                roadmap answer 13); the sweep warms to caution at its end.
+##                Calm, no sweep, while nobody is stuck: the ring and the line
+##                under the disc read the same rule.
 ##   centre       the count waiting, and one caps line.
 ##   under        up to three lines: two waiting rows, then the longest-stuck
 ##                team (YGG-71) or nothing when none is, or, with the service
@@ -31,6 +33,7 @@ const GAP_DEG := 4.0
 const LINES := 3
 const SWEEP_STEP := deg_to_rad(1.0)
 
+const STUCK_AFTER := 300.0       # s: the helper's STUCK_AFTER_MS, for the ring's start
 var block: SigilBlock
 var _ghost := false               # the service failing, as last drawn
 var _sweep := -1.0                # 0..1 as last drawn; below 0, none
@@ -76,23 +79,6 @@ static func active() -> bool:
 
 # --- What it says -------------------------------------------------------------
 
-## The quietest claimed, not resting team: [name, seconds quiet, window s].
-func _quietest() -> Array:
-	var window := float(Rally.state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
-	var best := ["", -1.0, window]
-	var now := Time.get_unix_time_from_system()
-	for id in Rally.apps:
-		var team = Rally.apps[id]
-		# A claim with no session (YGG-46) isn't quiet: its owner has gone.
-		if not team.alive or team.resting or team.claim_since <= 0.0 or team.sessionless:
-			continue
-		var since: float = team.last_record if team.last_record > 0.0 else team.claim_since
-		var quiet := now - since
-		if quiet > best[1]:
-			best = [team.name, quiet, window]
-	return best
-
-
 ## The longest-stuck team (YGG-71): [name, seconds since its last activity],
 ## or [] when none is. Stuck is the helper's one rule, shared with the sap's
 ## bud: `effort.stuck_since_ms`, present while a claim has had no activity
@@ -135,10 +121,12 @@ static func oldest_urgent() -> float:
 func _stall_sweep() -> float:
 	if not active() or Rally.failing("service"):
 		return -1.0
-	var q := _quietest()
-	if q[1] < 0.0:
+	var s := stuck()
+	if s.is_empty():
 		return -1.0
-	return clampf(q[1] / maxf(q[2], 1.0), 0.0, 1.0)
+	var window := float(Rally.state.get("stalls", {}).get("window_ms", 1800000)) / 1000.0
+	# Stuck from 5 min after its last activity (the helper's STUCK_AFTER_MS).
+	return clampf((s[1] - STUCK_AFTER) / maxf(window, 1.0), 0.0, 1.0)
 
 
 func _rows() -> Array:
