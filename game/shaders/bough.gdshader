@@ -23,6 +23,10 @@ instance uniform float active : hint_range(0.0, 1.0) = 0.0;   // frontmost app
 instance uniform float hidden : hint_range(0.0, 1.0) = 0.0;   // hidden as an app
 instance uniform float px_width = 14.0;                        // the Line2D's width, px
 instance uniform float sap = 0.0;                              // the bead's place along the branch, 0..1
+// The sap's light, 0..1, from the team's effort (YGG-66); below 0, from
+// the heat as before. bare: the trunk's own line, only its sap is drawn.
+instance uniform float sap_glow = -1.0;
+instance uniform float bare = 0.0;
 
 void fragment() {
 	float h = heat;
@@ -66,9 +70,22 @@ void fragment() {
 	// Sap. Only while the app works: a bead running from the root toward
 	// the bud, brighter with heat; the tree walks it (Branch.sap) so a
 	// change of pace never moves it.
+	float lit = sap_glow >= 0.0 ? sap_glow : step(0.08, h) * smoothstep(0.08, 0.3, h);
 	float d = UV.x - sp;
-	float bead = exp(-d * d * 400.0) * step(0.08, h) * smoothstep(0.08, 0.3, h);
-	float flow = bead * (1.0 - smoothstep(0.0, 2.0 + 2.0 * h, across)) * 0.9 * lf;
+	// With the team's effort (YGG-66), the sap is a slow, wide swell
+	// (Josh's pick of three; the bead and train are on ygg/YGG-66-variants);
+	// without it, the bead as before.
+	float bead;
+	float wide = 2.0 + 2.0 * h;
+	if (sap_glow >= 0.0) {
+		bead = 0.6 * exp(-d * d * 30.0);
+		wide = 3.5 + 3.0 * h;
+	} else {
+		bead = exp(-d * d * 400.0);
+	}
+	// Faded in from the root and out at the tip, so a pulse rises and goes.
+	bead *= lit * smoothstep(0.0, 0.08, UV.x) * (1.0 - smoothstep(0.9, 1.0, UV.x));
+	float flow = bead * (1.0 - smoothstep(0.0, wide, across)) * 0.9 * lf;
 
 	float sg = 0.0;
 	if (surge >= 0.0) {
@@ -76,6 +93,9 @@ void fragment() {
 		sg = exp(-ds * ds * 60.0) * (1.0 - smoothstep(0.0, 3.0, across)) * lf;
 	}
 	float a = min(1.0, (core + soft + halo) * alpha + glow + flow + sg);
+	if (bare > 0.5) {
+		a = min(1.0, flow);
+	}
 	vec3 rgb = mix(col, light_color.rgb, min(1.0, flow * 0.7 + sg)) * mix(1.0, headroom, max(flow, sg));
 	COLOR = vec4(rgb, a);
 }
