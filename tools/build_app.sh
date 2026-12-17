@@ -12,7 +12,11 @@
 # with the yggapps helper (a python3 script, which writes its own KWin
 # script at run time) beside it, where Workspace.helper_path() looks
 # first. Needs the 4.7.2 Linux export templates in
-# ~/.local/share/godot/export_templates.
+# ~/.local/share/godot/export_templates, and our patched release template:
+# stock 4.7.2 crashes after 2^31 RIDs (godotengine/godot#124509), which
+# NERViewer reached every ~21 h. tools/godot-template/build.sh builds it
+# (the same kit as NERViewer's); the build stops if it's missing or isn't
+# the pinned sha256, rather than export with the stock one.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -29,6 +33,9 @@ if [ "$(uname)" = "Linux" ]; then
     echo "install the $VER templates (Godot: Editor > Manage Export Templates)"
     exit 1
   fi
+
+  # The Linux preset reads the release template from res://.template.
+  tools/godot-template/link.sh game
 
   echo "-- helper"
   helper/build.sh
