@@ -32,6 +32,50 @@ func _ready() -> void:
 	_check("a claim's line names it, its part and how long it's held", tree._subline(apps["deft-pelican"]) == "DSM-125 P1 · 38M")
 	_check("a claim without a part names the story alone", tree._subline(apps["steely-ridge"]).begins_with("DSM-52 · "))
 	_check("a parked team's line says so, and when", tree._subline(apps["sleek-moth"]).begins_with("PARKED "))
+	# YGG-72: on demand, one line. A pointer on a branch whose team holds a
+	# titled story gets that title; off every branch, or on a ghost, none.
+	# Laid out where the void lays it (the probe never runs _process).
+	var os_was: Vector2 = tree._os
+	tree._os = tree.get_viewport_rect().size * Vector2(0.5, 1.0) - Vector2(0, TREE.OS_RISE)
+	tree._lay_out()
+	var mid := func(id):
+		for entry in tree._laid:
+			if entry[2].id == id:
+				var pts: PackedVector2Array = entry[4]
+				return pts[pts.size() / 2]
+		return Vector2(-999, -999)
+	var on_pelican: Vector2 = mid.call("deft-pelican")
+	_check("a branch's hover is its story's title", tree.hover_at(on_pelican) == ["deft-pelican", "Ledger compaction keeps every merge"])
+	_check("a little off the bough still finds it", tree.hover_at(on_pelican + Vector2(0, 8)) == ["deft-pelican", "Ledger compaction keeps every merge"])
+	_check("off every branch, nothing", tree.hover_at(Vector2(3, 3)).is_empty())
+	_check("a ghost holds no story: nothing", tree.hover_at(mid.call("sleek-moth")).is_empty() or tree.hover_at(mid.call("sleek-moth"))[0] != "sleek-moth")
+	_check("the team carries its story's leg, or none", apps["deft-pelican"].leg == "1" and apps["balmy-earwig"].leg == "")
+	_check("the rally's legs reach the cockpit", (Rally.state.get("rally", {}).get("legs", []) as Array).size() == 3)
+	_check("a title is one line, cut with an ellipsis", TREE.hover_line("a\nb") == "a b"
+		and TREE.hover_line("x".repeat(100)).length() == TREE.HOVER_CHARS and TREE.hover_line("x".repeat(100)).ends_with("…"))
+	tree._hover(0.1)
+	_check("no pointer on a branch, no line drawn", tree._hover_k == 0.0 and tree._hover_text.is_empty())
+	tree.pointer = on_pelican
+	tree._hover(TREE.HOVER_FADE / 2.0)
+	_check("on a branch, the line fades in", tree._hover_k > 0.4 and tree._hover_k < 0.6 and tree._hover_text == "Ledger compaction keeps every merge")
+	tree._hover(TREE.HOVER_FADE)
+	_check("beside the pointer, on screen", tree._hover_k == 1.0 and tree._hover_at.distance_to(on_pelican) < 40.0
+		and tree.get_viewport_rect().encloses(tree._hover_rect()))
+	var over_names := false
+	for q in tree._quiet:
+		over_names = over_names or q.intersects(tree._hover_rect())
+	_check("and over no caption", not over_names)
+	tree.pointer = Vector2(3, 3)
+	tree._hover(TREE.HOVER_FADE / 2.0)
+	_check("off it, the line fades out, still saying it", tree._hover_k > 0.4 and tree._hover_k < 0.6 and not tree._hover_text.is_empty())
+	tree._hover(TREE.HOVER_FADE)
+	_check("and is gone", tree._hover_k == 0.0 and tree._hover_text.is_empty())
+	tree.pointer = null
+	tree._rally = false
+	_check("out of rally mode, no hover", tree.hover_at(on_pelican).is_empty())
+	tree._rally = true
+	tree._os = os_was
+	tree._lay_out()
 	# Laid over deft-pelican's branch, the ghost's name would sit on its.
 	var ghost_b = tree._branches["sleek-moth"]
 	var live_b = tree._branches["deft-pelican"]

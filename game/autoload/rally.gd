@@ -58,6 +58,8 @@ const FROM := {
 ## hidden: declared resting. alive: in the open rally and the service read.
 class Team extends "res://autoload/workspace.gd".App:
 	var story := ""
+	var story_title := ""     # its claimed story's title, for the hover line (YGG-72)
+	var leg := ""             # the leg of the open rally its story serves (RAL-212), or ""
 	var part := 0
 	var claim_since := 0.0    # unix seconds; 0 without a claim
 	var last_record := 0.0    # unix seconds of its newest record; 0 if none
@@ -420,6 +422,8 @@ func _ingest_teams(list: Array) -> void:
 			if not (_lost_at >= 0.0 and team.gone == _lost_at):
 				team.seen = clock
 		team.story = str(raw.get("story", ""))
+		team.story_title = str(raw.get("story_title", ""))
+		team.leg = str(raw.get("leg", ""))
 		team.part = int(raw.get("part", 0))
 		team.claim_since = float(raw.get("claim_since_ms", 0)) / 1000.0
 		team.last_record = float(raw.get("last_record_ms", 0)) / 1000.0

@@ -67,6 +67,16 @@ const TEAMS := [
 	["vibrant-gull", "DSM-127", 0, 21.0, false, 1],
 	["balmy-earwig", "DSM-106", 0, 50.0, true, 2],
 ]
+## The rally's legs and what each story is for, as the helper gives them
+## (YGG-72); balmy-earwig's story serves none, and leg 3 has nobody on it.
+const LEGS := [{"leg": "1", "title": "How hard"}, {"leg": "2", "title": "Why"},
+	{"leg": "3", "title": "Honest at scale"}]
+const STORIES := {
+	"DSM-125": ["Ledger compaction keeps every merge", "1"],
+	"DSM-52": ["The scheduler names what it waits on", "2"],
+	"DSM-127": ["Retries back off per tenant", "1"],
+	"DSM-106": ["Index rebuilds run off the hot path", ""],
+}
 const PARKS_AT := 8.0                    # sleek-moth leaves the rally
 const KINDS := ["submit", "verify", "claim", "merge", "submit", "verify", "send_back"]
 
@@ -338,6 +348,7 @@ func state_at(t: float) -> Dictionary:
 			"opened_at_ms": _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-OPENED_AGO)}
 		if open:
 			d["rally"]["voyage"] = _voyage_at(t)
+			d["rally"]["legs"] = LEGS.duplicate(true)
 		else:
 			# In berth the last rally reads 100% (YGG-69): the one before
 			# until this one opens, then this one once it closes.
@@ -399,6 +410,9 @@ func _teams_at(t: float) -> Array:
 		if not quiet:
 			team["story"] = e[1]
 			team["part"] = e[2]
+			team["story_title"] = STORIES[e[1]][0]
+			if not STORIES[e[1]][1].is_empty():
+				team["leg"] = STORIES[e[1]][1]
 			team["claim_since_ms"] = _ms(5.0) if scenario in ["voyage", "voyage_day"] else _ms(-60.0 * e[3])
 		var idle: bool = quiet or (scenario == "voyage_day" and not runs)
 		if _marshal_up(t):

@@ -254,6 +254,7 @@ class Feed:
 		self.last_record = {}      # team -> at_ms of its newest record seen
 		self.first_record = {}     # team -> at_ms of its oldest record seen
 		self.last_ran = {}         # team -> ms it was last seen running (YGG-33)
+		self.titles = {}           # story -> its title, from its new_story record (YGG-72)
 		self.roster = None         # last good roster, as marshal-shim prints it
 		self.activity = {}         # nickname -> deque of (read_at_ms, newest last_activity_at)
 		self.cpu = {}              # session_id -> {"cores", "read_ms"}, from the last roster read
@@ -666,6 +667,9 @@ class Feed:
 					"opened_at_ms": int(open_rally.get("at_ms", 0))})
 				if voyage is not None:
 					line["rally"]["voyage"] = voyage
+				legs = self._legs(open_rally)
+				if legs:
+					line["rally"]["legs"] = legs
 			line["ledger"] = {"head": self.head}
 			line["roadmaps"] = self.roadmaps
 			line["waiting"] = self._waiting(waiting, projects)
@@ -700,6 +704,41 @@ class Feed:
 		elif self.need is not None and need != self.need:
 			self.events.append({"kind": "need_set" if need else "need_cleared", "seq": self.head})
 		self.need = need
+
+	@staticmethod
+	def _legs(open_rally):
+		"""The open rally's legs (RAL-212), as [{"leg", "title"}], in its order."""
+		out = []
+		for g in open_rally.get("legs") or []:
+			if isinstance(g, dict) and g.get("leg"):
+				out.append({"leg": str(g["leg"]), "title": str(g.get("title", ""))})
+		return out
+
+	TITLE_PAGES = 5
+
+	def _story_title(self, story):
+		"""A story's title, from its new_story record (YGG-72): read once
+		from /v1/stories/<id>, newest history first, and kept. A story only
+		readied has none, and is kept as none; a read that fails isn't kept,
+		and the team goes untitled this read rather than the read failing."""
+		if story in self.titles:
+			return self.titles[story]
+		path = "/v1/stories/%s" % q(story)
+		try:
+			for _ in range(self.TITLE_PAGES):
+				page = self.service.get(path)
+				for h in (page.get("detail") or {}).get("history") or []:
+					change = h.get("change") if isinstance(h, dict) else None
+					if isinstance(change, dict) and change.get("change") == "new_story":
+						self.titles[story] = str(change.get("title", ""))
+						return self.titles[story]
+				if not page.get("earlier"):
+					self.titles[story] = ""
+					return ""
+				path = "/v1/stories/%s?before=%d" % (q(story), int(page["earlier"]))
+		except Down:
+			pass
+		return ""
 
 	@staticmethod
 	def _in(projects, story):
@@ -795,6 +834,13 @@ class Feed:
 				if c.get("part"):
 					t["part"] = int(c["part"])
 				t["claim_since_ms"] = int(c.get("at_ms", 0))
+				# What it's for (YGG-72): the story's title, for the hover
+				# line, and the leg it serves (RAL-212), for the threads.
+				title = self._story_title(t["story"])
+				if title:
+					t["story_title"] = title
+				if c.get("leg"):
+					t["leg"] = str(c["leg"])
 			if sessions is not None:
 				mine = [s for s in sessions if s.get("nickname") == name]
 				acts = [str((s.get("declared") or {}).get("activity") or "idle") for s in mine]

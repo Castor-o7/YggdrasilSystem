@@ -717,14 +717,15 @@ text.
     {"kind":"state", "interval":30,
      "service":{"up":true, "commit", "read_at_ms"} | {"up":false, "reason", "since_ms"},
      "rally":{"open", "name", "projects", "opened_at_ms",         # only with the service up,
-              "voyage"?:{"done", "open", "total", "pct", "since_seq", "complete"}}
+              "voyage"?:{"done", "open", "total", "pct", "since_seq", "complete"},
+              "legs"?:[{"leg", "title"}]}
            | {"open":false, "last"?:{"name", "closed_at_ms"}},
      "ledger":{"head"},                                            # as are the rest of
      "roadmaps":[{"prefix", "done", "total", "cleared"}],          # these, to "teams"
      "waiting":{"count", "rows":[{"story", "part"?, "team", "age_ms", "read_commit"?}]},
      "inbox":{"open", "urgent"},
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
-     "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
+     "teams":[{"name", "story"?, "story_title"?, "leg"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
                "session"?:{"count", "working", "wake", "activity", "names"},
                "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_at_ms"?, "stuck_since_ms"?}}],
@@ -739,6 +740,16 @@ text.
 
 A team's `session` is missing while Marshal is down. Its `story` and
 claim are missing while it holds no claim.
+
+The open rally's `legs` (RAL-212, YGG-72) are the goals its work serves,
+in the rally's order, missing while it has none. A claimed team's
+`story_title` is its story's title, from the story's `new_story` record
+(read once per story from `/v1/stories/<id>` and kept); it is missing for
+a story only readied, or while that read fails. Its `leg` is the leg its
+story serves, as the story's newest `story_leg` record says, missing for
+none. In rally mode a pointer on a branch shows that title, one line,
+beside the pointer and over no caption; nothing else is said, and only
+while asked.
 
 **The lamplighter's report** (YGG-16, agreed with sparkling-pronghorn).
 The lamplighter runs `helper/lamplighter_health.py --every 60 --on-watch

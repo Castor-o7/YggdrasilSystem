@@ -190,6 +190,7 @@ func _process(dt: float) -> void:
 	_sync(dt)
 	_lay_out()
 	_crown.modulate.a = 0.85 + 0.15 * _breath()
+	_hover(dt)
 
 
 ## Rally mode with the feed lost: the last known picture holds (Rally.frozen).
@@ -1239,6 +1240,126 @@ func _draw_captions() -> void:
 			_captions.draw_rect(op[1], op[2])
 		else:
 			_captions.draw_string(_font, op[1], op[2], HORIZONTAL_ALIGNMENT_LEFT, -1, op[3], op[4])
+	if _hover_k > 0.0 and not _hover_text.is_empty():
+		var k := smoothstep(0.0, 1.0, _hover_k)
+		_captions.draw_rect(_hover_rect().grow(PLATE_PAD), Palette.dim(Palette.color("ground"), PLATE_ALPHA * k))
+		_captions.draw_string(_font, _hover_at, _hover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOVER_SIZE,
+			Palette.dim(Palette.color("light"), 0.85 * k))
+
+
+## Rally mode, on demand (voyage 0xE, YGG-72): a pointer near a branch shows
+## one line, the title of the story its team holds, beside the pointer; it
+## fades in, follows, and fades out when the pointer leaves. Nothing else
+## is said, and nothing is said unasked. It takes no input.
+const HOVER_PX := 12.0           # how near a bough, twig or tip the pointer must be
+const HOVER_FADE := 0.18         # seconds to fade in or out
+const HOVER_SIZE := 11
+const HOVER_CHARS := 72          # a longer title is cut, with an ellipsis
+const HOVER_OFFSET := Vector2(14.0, -10.0)
+var _hover_id := ""
+var _hover_k := 0.0
+var _hover_text := ""
+var _hover_at := Vector2.ZERO
+## Where the pointer is, for probes and stills: a Vector2 in the crown's
+## coordinates stands in for the pointer; null reads the real one.
+var pointer = null
+
+
+func _hover(dt: float) -> void:
+	var id := ""
+	var text := ""
+	var m: Vector2 = pointer if pointer is Vector2 else _captions.get_local_mouse_position()
+	var in_view := pointer is Vector2 \
+			or get_viewport().get_visible_rect().has_point(get_viewport().get_mouse_position())
+	if _rally and is_visible_in_tree() and in_view:
+		var hit := hover_at(m)
+		if not hit.is_empty():
+			id = hit[0]
+			text = hit[1]
+	var was_k := _hover_k
+	var was_at := _hover_at
+	var was_text := _hover_text
+	if not id.is_empty():
+		_hover_id = id
+		_hover_text = text
+		_hover_k = minf(1.0, _hover_k + dt / HOVER_FADE)
+	else:
+		_hover_k = maxf(0.0, _hover_k - dt / HOVER_FADE)
+		if _hover_k == 0.0:
+			_hover_id = ""
+			_hover_text = ""
+	if _hover_k > 0.0 and not id.is_empty():
+		_hover_at = _hover_place(m)
+	if _hover_k != was_k or _hover_at != was_at or _hover_text != was_text:
+		_captions.queue_redraw()
+
+
+## The branch under `p` (crown coordinates) with a titled story, nearest
+## first, as [id, its hover line]; [] for none. Grown, shown branches only.
+func hover_at(p: Vector2) -> Array:
+	var best := HOVER_PX
+	var out := []
+	for entry in _laid:
+		var b: Branch = entry[1]
+		var app = entry[2]
+		if b.growth < 1.0 or b.show < 0.5 or not _rally:
+			continue
+		var title := str(app.get("story_title")) if "story_title" in app else ""
+		if title.is_empty():
+			continue
+		var pts: PackedVector2Array = entry[4]
+		var d := INF
+		for i in range(pts.size() - 1):
+			d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, pts[i], pts[i + 1])))
+		for e in _twig_ends(entry):
+			d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, pts[-1], e)))
+		if d <= best:
+			best = d
+			out = [str(app.id), hover_line(title)]
+	return out
+
+
+## A title as the hover shows it: one line, cut to HOVER_CHARS.
+static func hover_line(title: String) -> String:
+	var one := " ".join(title.strip_edges().split("\n", false)).strip_edges()
+	if one.length() > HOVER_CHARS:
+		one = one.substr(0, HOVER_CHARS - 1).strip_edges() + "…"
+	return one
+
+
+## Where the line stands, beside the pointer: above right, above left, below
+## right or below left, the first on screen and clear of every caption the
+## crown drew (it is never over a name); failing all, the first on screen.
+func _hover_place(m: Vector2) -> Vector2:
+	var w := _font.get_string_size(_hover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOVER_SIZE).x
+	var view := get_viewport_rect().grow(-6.0)
+	var dx := HOVER_OFFSET.x
+	var up := HOVER_OFFSET.y
+	var down := -HOVER_OFFSET.y + HOVER_SIZE + 6.0
+	var spots := [m + Vector2(dx, up), m + Vector2(-dx - w, up), m + Vector2(dx, down), m + Vector2(-dx - w, down)]
+	var fallback = null
+	for at in spots:
+		var r := Rect2(at - Vector2(0.0, HOVER_SIZE), Vector2(w, HOVER_SIZE + 3.0)).grow(PLATE_PAD)
+		if not view.encloses(r):
+			continue
+		if fallback == null:
+			fallback = at
+		var clear := true
+		for q in _quiet:
+			if q.grow(PLATE_PAD).intersects(r):
+				clear = false
+				break
+		if clear:
+			return at
+	if fallback != null:
+		return fallback
+	var at: Vector2 = spots[0]
+	return Vector2(clampf(at.x, view.position.x, view.end.x - w), clampf(at.y, view.position.y + HOVER_SIZE, view.end.y))
+
+
+func _hover_rect() -> Rect2:
+	var w := _font.get_string_size(_hover_text, HORIZONTAL_ALIGNMENT_LEFT, -1, HOVER_SIZE).x
+	return Rect2(_hover_at - Vector2(0.0, HOVER_SIZE), Vector2(w, HOVER_SIZE + 3.0))
 
 
 func _draw_cores() -> void:

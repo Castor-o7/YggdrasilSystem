@@ -88,6 +88,8 @@ class FakeService:
 					reply = self.routes["export"](after)
 				else:
 					reply = self.routes.get(route)
+					if callable(reply):
+						reply = reply(path)
 				if reply is None:
 					body = json.dumps({"error": "no such route"}).encode()
 					s.sendall(b"HTTP/1.1 404 Not Found\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
@@ -360,6 +362,40 @@ class StateTests(Fixture):
 		self.assertTrue(all(r and r["method"] == "GET" and r["auth"] == ["Authorization: Bearer secret-token"]
 			for r in svc.requests))
 		self.assertFalse(any(r["path"].startswith("/api/") for r in svc.requests))
+
+	def test_legs_and_each_teams_story_title(self):
+		"""YGG-72: the open rally's legs, and each claimed story's title and
+		leg; the title is read once, through `earlier`, and kept."""
+		r = routes()
+		r["/v1/rallies"]["open"]["legs"] = [{"leg": "1", "title": "How hard", "seq": 2},
+			{"leg": "2", "title": "Why", "seq": 3}, {"title": "no id"}]
+		r["/v1/brief"]["claims"][0]["leg"] = "2"
+		first = {"detail": {"history": [{"seq": 9, "change": {"change": "claim", "story": "YGG-1"}}]},
+			"earlier": 9}
+		older = {"detail": {"history": [{"seq": 4, "change": {"change": "new_story", "story": "YGG-1",
+			"title": "Threads to the legs"}}]}}
+		pages = []
+		def story(path):
+			pages.append(path)
+			return older if "before=9" in path else first
+		r["/v1/stories/YGG-1"] = story
+		r["/v1/stories/YGG-7"] = {"detail": {"history": [{"seq": 5, "change": {"change": "ready", "story": "YGG-7"}}]}}
+		svc = FakeService(r)
+		f = self.feed(svc, self.roster_cmd({"read_at": NOW, "sessions": []}))
+		d = f.state(True)
+		self.assertEqual(d["rally"]["legs"], [{"leg": "1", "title": "How hard"}, {"leg": "2", "title": "Why"}])
+		teams = {t["name"]: t for t in d["teams"]}
+		self.assertEqual(teams["deft-pelican"]["story_title"], "Threads to the legs")
+		self.assertEqual(teams["deft-pelican"]["leg"], "2")
+		self.assertNotIn("story_title", teams["balmy-earwig"], "readied, never titled")
+		self.assertNotIn("leg", teams["balmy-earwig"])
+		self.assertNotIn("story_title", teams["steely-ridge"], "no claim")
+		self.assertEqual(pages, ["/v1/stories/YGG-1", "/v1/stories/YGG-1?before=9"])
+		f.state(True)
+		self.assertEqual(len(pages), 2, "kept, not read again")
+		# A rally with no legs says none; an older service's claims carry none.
+		del r["/v1/rallies"]["open"]["legs"]
+		self.assertNotIn("legs", f.state(True)["rally"])
 
 	def test_marshal_down_keeps_the_teams(self):
 		svc = FakeService(routes())
