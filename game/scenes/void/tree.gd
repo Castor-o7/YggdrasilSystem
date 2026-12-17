@@ -60,6 +60,11 @@ const MAX_GHOSTS := 5            # withered branches kept, the latest to quit; t
 const GHOST_STAY := 120.0        # seconds an app must have been open to leave a ghost
 const LABEL_SIZE := 10
 const ROOT_NAME := "MARSHAL"     # the root's name in rally mode; the OS node has none
+## The trunk is the service, not a team (YGG-76): its name is said as a
+## service, smaller and dimmer than any team's, so a team named the same
+## can't be taken for it: "marshal service", lower case, right of the node
+## (Josh's pick, plain over a tagged SERVICE · MARSHAL).
+const ROOT_SIZE := 9
 
 ## Depth. The camera sits this far in front of the OS node (design px):
 ## a branch reaching toward it grows, one reaching away shrinks.
@@ -894,6 +899,16 @@ func _bough(id: String) -> Line2D:
 	return bough
 
 
+## The trunk's name, as a service's (YGG-76): see ROOT_SIZE.
+func _draw_root_label(c: CanvasItem, col: Color) -> void:
+	c.draw_string(_font, _os + Vector2(16.0, 11.0), root_text(), HORIZONTAL_ALIGNMENT_LEFT, -1, ROOT_SIZE, col)
+
+
+## What the trunk says in rally mode (YGG-76).
+static func root_text() -> String:
+	return ROOT_NAME.to_lower() + " service"
+
+
 ## Over the boughs: the trunk and OS halos, twigs, bud halos and names.
 ## Everything here breathes, by the crown's modulate.
 func _draw_crown() -> void:
@@ -911,9 +926,7 @@ func _draw_crown() -> void:
 		_glow(_os, 56.0, Palette.dim(light, 0.1 * lift))
 		_glow(_os, 16.0, Palette.dim(light, 0.4 * lift))
 	if _rally:
-		var w := _font.get_string_size(ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE).x
-		c.draw_string(_font, _os + Vector2(-16.0 - w, 14.0), ROOT_NAME, HORIZONTAL_ALIGNMENT_LEFT, -1, LABEL_SIZE,
-			Palette.dim(light, minf(1.0, 0.4 * up)))
+		_draw_root_label(c, Palette.dim(light, minf(1.0, 0.32 * up)))
 	_quiet.clear()
 	_caption_ops.clear()
 	for entry in _laid:

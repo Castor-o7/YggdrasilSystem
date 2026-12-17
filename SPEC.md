@@ -141,7 +141,10 @@ YggdrasilSystem/
                              or an exported app alike
     shaders/void.gdshader    lattice x2, nodes, motes, radial/bottom mask
     scenes/main.tscn/.gd     window modes, prefs, passthrough, keys
-    scenes/void/             void.tscn: the shader quad + tree.gd (live)
+    scenes/void/             void.tscn: the shader quad + tree.gd (live);
+                             in rally mode the trunk is named as the
+                             service, smaller than any team and never a
+                             team's bare name (YGG-76: "marshal service")
                              + drive.gd (the gearbox of movements) and its
                              set pieces gate.gd, warp.gd, ether.gd, limb.gd,
                              debris.gd, station.gd, ship.gd; voyage.gd,
