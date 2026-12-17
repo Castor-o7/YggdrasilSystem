@@ -185,10 +185,10 @@ class StateTests(Fixture):
 		d = f.state(True)
 		teams = {t["name"]: t for t in d["teams"]}
 		e = teams["deft-pelican"]["effort"]
-		self.assertEqual({k: v for k, v in e.items() if k != "cpu_read_ms"}, {"active_frac": 0.6,
+		self.assertEqual({k: v for k, v in e.items() if k != "cpu_at_ms"}, {"active_frac": 0.6,
 			"last_activity_ms": NOW + 400, "cpu": 0.75}, "3 of 5 reads moved; cpu summed over its sessions")
-		self.assertEqual(e["cpu_read_ms"], f.cpu_at, "cpu_read_ms is when it was read")
-		self.assertLess(abs(e["cpu_read_ms"] - yggrally.now_ms()), 60000)
+		self.assertEqual(e["cpu_at_ms"], f.cpu_at, "cpu_at_ms is when it was read")
+		self.assertLess(abs(e["cpu_at_ms"] - yggrally.now_ms()), 60000)
 		self.assertEqual(teams["steely-ridge"]["effort"], {"active_frac": 0.0, "last_activity_ms": NOW - 9000},
 			"never moved; no cpu read for it")
 		self.assertNotIn("s9", f.cpu_sampler.roots[-1], "only this host's sessions are sampled")
@@ -202,6 +202,34 @@ class StateTests(Fixture):
 		self.roster_cmd(fail="daemon not running")
 		f.tick_side_sources({"roster": True})
 		self.assertTrue(all("effort" not in t for t in f.state(False)["teams"]))
+
+	def test_stuck_one_rule(self):
+		now = yggrally.now_ms()
+		st = yggrally.Feed._stuck
+		quiet = {"last_activity_ms": now - 400000, "cpu": 0.05, "active_frac": 0.0}
+		self.assertEqual(st(quiet, True, False, now), now - 400000, "a claim, quiet 6+ min, idle CPU: stuck since its last activity")
+		self.assertIsNone(st(quiet, False, False, now), "no claim: not stuck")
+		self.assertIsNone(st(quiet, True, True, now), "resting: not stuck")
+		self.assertIsNone(st(dict(quiet, cpu=0.2), True, False, now), "0.2 cores is working: a long command")
+		self.assertIsNone(st({"last_activity_ms": now - 400000}, True, False, now), "unknown CPU: can't tell, not stuck")
+		self.assertIsNone(st(dict(quiet, last_activity_ms=now - 299000), True, False, now), "under 5 min: not yet")
+		self.assertIsNone(st({"cpu": 0.0}, True, False, now), "no activity clock: not judged")
+
+	def test_stuck_on_the_state_line(self):
+		now = yggrally.now_ms()
+		r = routes()
+		r["/v1/brief"]["claims"][0]["at_ms"] = now - 900000      # deft-pelican holds YGG-1
+		f = self.feed(FakeService(r), self.roster_cmd({"read_at": now, "sessions": [
+			{"nickname": "deft-pelican", "session_id": "s1", "declared": {"activity": "busy", "last_activity_at": now - 600000}},
+			{"nickname": "steely-ridge", "session_id": "s2", "declared": {"activity": "idle", "last_activity_at": now - 600000}}]}))
+		class Idle:
+			def sample(self, roots):
+				return {k: {"cores": 0.01, "read_ms": 1} for k in ("s1", "s2")}
+		f.cpu_sampler = Idle()
+		f.tick_side_sources({"roster": True})
+		teams = {t["name"]: t for t in f.state(True)["teams"]}
+		self.assertEqual(teams["deft-pelican"]["effort"].get("stuck_since_ms"), now - 600000)
+		self.assertNotIn("stuck_since_ms", teams["steely-ridge"]["effort"], "no claim (and resting): not stuck")
 
 	def test_effort_survives_a_failing_cpu_reader(self):
 		f = self.feed(FakeService(routes()), self.roster_cmd({"read_at": NOW, "sessions": [

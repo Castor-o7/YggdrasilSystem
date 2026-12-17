@@ -87,6 +87,10 @@ VOYAGE_OPEN = ("claimed", "submitted", "sent_back")
 # session's tool calls and has no keepalive (measured 12-16), so a team is
 # active in a roster read when its newest one moved since the read before.
 EFFORT_WINDOW_MS = 300000  # active_frac: the share of the reads in this trailing window
+# Stuck (YGG-71), one rule for the watchman's disc and the sap's bud: a claim,
+# no activity for STUCK_AFTER_MS, and CPU known and under STUCK_CPU cores.
+STUCK_AFTER_MS = 300000
+STUCK_CPU = 0.2
 SEED_RECORDS = 600         # records read at start, for each team's last record
 SEED_TICKER = 5            # of those, the newest ticker records sent at start (YGG-49)
 LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
@@ -253,7 +257,7 @@ class Feed:
 		self.roster = None         # last good roster, as marshal-shim prints it
 		self.activity = {}         # nickname -> deque of (read_at_ms, newest last_activity_at)
 		self.cpu = {}              # session_id -> {"cores", "read_ms"}, from the last roster read
-		self.cpu_at = 0            # when that read was made: effort.cpu_read_ms
+		self.cpu_at = 0            # when that read was made: effort.cpu_at_ms
 		self.cpu_sampler = proc_cpu.Sampler() if proc_cpu is not None else None
 		self.marshal = {"up": False, "reason": "not read yet"}
 		self.stalls = None
@@ -427,6 +431,18 @@ class Feed:
 				log("proc_cpu: %s" % e)
 				self.cpu = {}
 
+	@staticmethod
+	def _stuck(effort, claimed, resting, now):
+		"""effort.stuck_since_ms, its last activity, while the team is stuck
+		(YGG-71); None otherwise. Unknown CPU isn't stuck: a long command and
+		a hang look the same without it."""
+		last = effort.get("last_activity_ms")
+		if not claimed or resting or last is None or "cpu" not in effort:
+			return None
+		if now - last < STUCK_AFTER_MS or effort["cpu"] >= STUCK_CPU:
+			return None
+		return last
+
 	def _effort(self, name, mine):
 		"""A team's effort (YGG-70): active_frac, the share of roster reads in
 		the trailing window in which its newest last_activity_at moved;
@@ -443,7 +459,7 @@ class Feed:
 		got = [self.cpu[str(s.get("session_id"))] for s in mine if str(s.get("session_id")) in self.cpu]
 		if got:
 			out["cpu"] = round(sum(float(g["cores"]) for g in got), 3)
-			out["cpu_read_ms"] = self.cpu_at   # when, not how long (proc_cpu's read_ms)
+			out["cpu_at_ms"] = self.cpu_at   # when, not how long (proc_cpu's read_ms)
 		return out
 
 	def read_roster(self):
@@ -791,6 +807,9 @@ class Feed:
 				t["running"] = bool(working)
 				if mine:
 					t["effort"] = self._effort(name, mine)
+					stuck = self._stuck(t["effort"], bool(c), t["resting"], now_ms())
+					if stuck is not None:
+						t["effort"]["stuck_since_ms"] = stuck
 				if working:
 					self.last_ran[name] = now_ms()
 			# Without a roster read `running` is unknown, and left out: Rally

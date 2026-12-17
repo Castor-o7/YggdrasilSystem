@@ -10,8 +10,9 @@ extends Node2D
 ##                roadmap answer 13). At the end of it that team has stalled;
 ##                the sweep is the one hairline that warms to caution then.
 ##   centre       the count waiting, and one caps line.
-##   under        up to three lines: two waiting rows, then the quietest team
-##                or, with the service down, why and how long ago it was read.
+##   under        up to three lines: two waiting rows, then the longest-stuck
+##                team (YGG-71) or nothing when none is, or, with the service
+##                down, why and how long ago it was read.
 ##
 ## It also proposes to the Register what the band is for (Josh's ruling,
 ## YGG-61): operator action items and ship-level faults. The service or
@@ -89,6 +90,25 @@ func _quietest() -> Array:
 		var quiet := now - since
 		if quiet > best[1]:
 			best = [team.name, quiet, window]
+	return best
+
+
+## The longest-stuck team (YGG-71): [name, seconds since its last activity],
+## or [] when none is. Stuck is the helper's one rule, shared with the sap's
+## bud: `effort.stuck_since_ms`, present while a claim has had no activity
+## for 5+ min and its CPU is known and under 0.2 cores.
+static func stuck() -> Array:
+	var best := []
+	var now := Time.get_unix_time_from_system()
+	for t in Rally.state.get("teams", []):
+		if not t is Dictionary or not t.get("effort") is Dictionary:
+			continue
+		var since = t["effort"].get("stuck_since_ms")
+		if since == null:
+			continue
+		var quiet := now - float(since) / 1000.0
+		if best.is_empty() or quiet > best[1]:
+			best = [str(t.get("name", "")), quiet]
 	return best
 
 
@@ -238,9 +258,9 @@ func _lines(rows: Array, service: bool) -> Array:
 			out.append(["%s · READ @%s" % [story, str(row["read_commit"]).left(7)], gold])
 		else:
 			out.append(["%s · WAITING %s" % [story, _dur(float(row.get("age_ms", 0)) / 1000.0)], dim])
-	var q := _quietest()
-	if q[1] >= 0.0:
-		out.append(["QUIETEST %s %s / %s" % [str(q[0]).to_upper(), _dur(q[1]), _dur(q[2])], dim])
+	var s := stuck()
+	if not s.is_empty():
+		out.append(["STUCK %s %s" % [str(s[0]).to_upper(), _dur(s[1])], Palette.dim(Palette.color("caution"), 0.8)])
 	return out.slice(0, LINES)
 
 

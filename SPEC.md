@@ -727,7 +727,7 @@ text.
      "teams":[{"name", "story"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
                "session"?:{"count", "working", "wake", "activity", "names"},
-               "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_read_ms"?}}],
+               "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_at_ms"?, "stuck_since_ms"?}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
                     "daemons":[{"name", "up", "reason"?}], "lit",
@@ -806,9 +806,17 @@ token only once the certificate matches. It never touches the viewer's
   that newest. `cpu` is the team's sessions' process trees on this host
   in cores (helper/proc_cpu.py, the lamplighter's: the session's own
   cgroup when it has one, else its tree in /proc), summed over those
-  read, with `cpu_read_ms` when; it's left out, never 0, on a first
+  read, with `cpu_at_ms` when (epoch ms, as the roster's at_ms); it's left out, never 0, on a first
   read, a reused pid, a failed read, or a session on another machine.
   `effort` is absent with `session`: no roster read, or no session.
+  `stuck_since_ms` (YGG-71) is the one stuck rule, read by both the
+  watchman's disc and the sap's bud: present, as the team's last
+  activity, while it holds a claim, isn't resting, has had no activity
+  for 5+ min, and its CPU is known and under 0.2 cores (unknown CPU
+  isn't stuck: a long command and a hang look the same without it).
+  The disc's last line names the longest-stuck team, "STUCK STEELY-RIDGE
+  42M", or nothing; it replaced QUIETEST. The cpu time field is
+  `cpu_at_ms` (was `cpu_read_ms`: it's when, not how long).
   proc_cpu.py ships beside yggrally (build.sh, build_app.sh).
 - `rally stalls` every 60 s, after the state line so that it never
   delays one.
