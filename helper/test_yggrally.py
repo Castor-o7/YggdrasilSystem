@@ -363,6 +363,27 @@ class StateTests(Fixture):
 			for r in svc.requests))
 		self.assertFalse(any(r["path"].startswith("/api/") for r in svc.requests))
 
+	def test_each_teams_newest_status_and_when_the_daemon_set_it(self):
+		"""YGG-79: a team's newest status, dated by the daemon's
+		recorded.current_task_at (Marshal MAR-118); an undated one has no
+		time, and a dated one wins over it."""
+		roster = {"read_at": NOW, "sessions": [
+			{"nickname": "deft-pelican", "declared": {"activity": "busy", "current_task": "older"},
+				"recorded": {"current_task_at": NOW - 7200000}},
+			{"nickname": "deft-pelican", "declared": {"activity": "idle", "current_task": "YGG-1: newest"},
+				"recorded": {"current_task_at": NOW - 60000}},
+			{"nickname": "deft-pelican", "declared": {"activity": "idle", "current_task": "undated"}},
+			{"nickname": "steely-ridge", "declared": {"activity": "idle", "current_task": "from an old daemon"}}]}
+		f = self.feed(FakeService(routes()), self.roster_cmd(roster))
+		f.tick_side_sources({"roster": True})
+		teams = {t["name"]: t for t in f.state(True)["teams"]}
+		pel = teams["deft-pelican"]["session"]
+		self.assertEqual((pel["status"], pel["status_at_ms"]), ("YGG-1: newest", NOW - 60000))
+		ridge = teams["steely-ridge"]["session"]
+		self.assertEqual(ridge["status"], "from an old daemon")
+		self.assertNotIn("status_at_ms", ridge, "no daemon stamp, no time")
+		self.assertNotIn("status", teams["balmy-earwig"]["session"], "no sessions, no status")
+
 	def test_legs_and_each_teams_story_title(self):
 		"""YGG-72: the open rally's legs, and each claimed story's title and
 		leg; the title is read once, through `earlier`, and kept."""

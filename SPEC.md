@@ -733,7 +733,7 @@ text.
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
      "teams":[{"name", "story"?, "story_title"?, "leg"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
-               "session"?:{"count", "working", "wake", "activity", "names"},
+               "session"?:{"count", "working", "wake", "activity", "names", "status"?, "status_at_ms"?},
                "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_at_ms"?, "stuck_since_ms"?}}],
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
@@ -756,6 +756,18 @@ story serves, as the story's newest `story_leg` record says, missing for
 none. In rally mode a pointer on a branch shows that title, one line,
 beside the pointer and over no caption; nothing else is said, and only
 while asked.
+
+A team's `status` (YGG-79) is the newest Marshal status (`set_status`)
+among its sessions, and `status_at_ms` when the daemon stamped it
+(`recorded.current_task_at`, Marshal MAR-118), missing when the daemon
+gave no time; a dated status wins over an undated one. The hover line
+carries it after the title: `TITLE  ·  STATUS, AGE`, the status cut to 40
+characters, no age without a time. A team holding a claim whose status
+is older than 30 min gets a mark and no words: a dim dot past its second
+line's outer end, and that line a step dimmer. A status with no time is
+never called stale. A claim with no session keeps its caution instead.
+`tools/stale_status_probe.tscn` checks it on the synthetic `stale_status`
+rally; stills in `docs/stills/YGG-79/`.
 
 **The lamplighter's report** (YGG-16, agreed with sparkling-pronghorn).
 The lamplighter runs `helper/lamplighter_health.py --every 60 --on-watch

@@ -69,6 +69,11 @@ class Team extends "res://autoload/workspace.gd".App:
 	var stall := ""           # a `rally stalls` row, or ""
 	var wake := ""            # Marshal's wake: waiting, channel, busy, none
 	var activity := ""        # the session's declared activity
+	## Its newest Marshal status (set_status), and when the daemon stamped it,
+	## unix s; 0 when the daemon gave no time (YGG-79). Held while the roster
+	## can't be read, as the other session facts are.
+	var status := ""
+	var status_at := 0.0
 	var held := false         # alive when the feed was lost: the frozen tree keeps it (YGG-30)
 	var missing := 0          # reads in a row the open rally's teams left it out (YGG-68)
 	## The team this one restarts, as the ledger confirms it (RAL-110), or
@@ -470,6 +475,8 @@ func _ingest_teams(list: Array) -> void:
 			team.visible = int(session.get("working", 0))
 			team.wake = str(session.get("wake", ""))
 			team.activity = str(session.get("activity", ""))
+			team.status = str(session.get("status", ""))
+			team.status_at = float(session.get("status_at_ms", 0)) / 1000.0
 			team.session_names = PackedStringArray(session.get("names", []))
 		if team.running:
 			team.cpu = 0.8

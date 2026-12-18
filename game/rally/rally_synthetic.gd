@@ -35,6 +35,9 @@ extends RallySource
 ##                 alone resumes, until DAY_DONE_AT; the rally closes at
 ##                 DAY_CLOSE_AT. The idle stretch is 40 s: the drive's idle
 ##                 window must be shorter, or the scenario run with `speed`.
+##   stale_status  calm, with Marshal statuses (YGG-79): deft-pelican's set two
+##                 hours ago (stale, with its claim held), steely-ridge's five
+##                 minutes ago, vibrant-gull's with no daemon time.
 ##
 ## Every team sends `last_ran_ms` once it has been seen running, as the
 ## helper does (YGG-33).
@@ -48,7 +51,7 @@ const INTERVAL := 2.0
 const RECORD_EVERY := 7.0
 const FAULT_AT := 15.0
 const FAULT_END := 45.0
-const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day", "no_reader", "effort"]
+const SCENARIOS := ["calm", "caution", "service_down", "marshal_down", "voyage", "restart", "helper_dies", "voyage_day", "no_reader", "effort", "stale_status"]
 ## The effort scenario (YGG-66): calm's teams, each with the helper's
 ## `effort`: [active_frac, CPU in cores, minutes since its last activity].
 ## deft-pelican works hard, steely-ridge steadily, balmy-earwig busily
@@ -79,6 +82,13 @@ const TEAMS := [
 	["vibrant-gull", "DSM-127", 0, 21.0, false, 1],
 	["balmy-earwig", "DSM-106", 0, 50.0, true, 2],
 ]
+## The stale_status scenario's statuses (YGG-79): text, and how long ago the
+## daemon stamped it in seconds (0: no time given).
+const STATUSES := {
+	"deft-pelican": ["DSM-125: reading the drift log", 2.0 * 3600.0],
+	"steely-ridge": ["DSM-52: tests green, pushing", 300.0],
+	"vibrant-gull": ["DSM-127: from an old shim", 0.0],
+}
 ## The rally's legs and what each story is for, as the helper gives them
 ## (YGG-72); balmy-earwig's story serves none, and leg 3 has nobody on it.
 const LEGS := [{"leg": "1", "title": "How hard"}, {"leg": "2", "title": "Why"},
@@ -438,6 +448,11 @@ func _teams_at(t: float) -> Array:
 			team["session"] = {"count": e[5], "working": 0 if idle else e[5],
 				"wake": "waiting" if idle else "channel", "activity": "idle" if idle else "working",
 				"names": [name]}
+			if scenario == "stale_status" and STATUSES.has(e[0]):
+				var st: Array = STATUSES[e[0]]
+				team["session"]["status"] = st[0]
+				if st[1] > 0.0:
+					team["session"]["status_at_ms"] = _ms(t - st[1])
 		out.append(team)
 	if scenario == "effort":
 		out.append({"name": "idle-ibis", "resting": false, "first_record_ms": _ms(-OPENED_AGO),

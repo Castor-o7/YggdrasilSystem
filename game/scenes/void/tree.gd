@@ -1024,9 +1024,16 @@ func _draw_crown() -> void:
 		# the team holds, or why it holds nothing. A new line cross-fades
 		# with the one it replaces (YGG-68).
 		var caution := Palette.color("caution")
+		# A stale status (YGG-79) dims the second line a step and marks it with
+		# a dot; a claim with no session says more, and keeps its caution.
+		var stale: bool = lab.mark != Vector2.INF and not b.caution
+		var sub_alpha := label_alpha * 0.75 * (STALE_DIM if stale else 1.0)
 		if not lab.sub.is_empty() and b.sub_mix > 0.0:
 			var sub_col := caution if b.caution else light
-			_caption_ops.append(["text", lab.sub_at, lab.sub, lab.sub_px, Palette.dim(sub_col, label_alpha * 0.75 * b.sub_mix)])
+			_caption_ops.append(["text", lab.sub_at, lab.sub, lab.sub_px, Palette.dim(sub_col, sub_alpha * b.sub_mix)])
+		if stale:
+			var mark: Vector2 = lab.mark + b.nudge
+			_caption_ops.append(["dot", mark, MARK_R, Palette.dim(light, sub_alpha)])
 		if not b.sub_old.is_empty() and b.sub_mix < 1.0:
 			var ow := _font.get_string_size(b.sub_old, HORIZONTAL_ALIGNMENT_LEFT, -1, lab.sub_px).x
 			var at := Vector2(lab.x if lab.right else lab.x - ow, lab.sub_at.y)
@@ -1171,8 +1178,15 @@ func _label(entry: Array, flip := false) -> Dictionary:
 	var rect := Rect2(at - Vector2(0.0, px), Vector2(w, px + 3.0))
 	if not sub.is_empty():
 		rect = rect.merge(Rect2(sub_at - Vector2(0.0, sub_px), Vector2(sub_w, sub_px + 3.0)))
+	# A status gone stale while the claim is held (YGG-79): a dot past the
+	# second line's outer end, inside the caption's rect so placement sees it.
+	var mark := Vector2.INF
+	if not sub.is_empty() and _rally and status_stale(app, Time.get_unix_time_from_system()):
+		var gap := MARK_GAP + MARK_R
+		mark = Vector2(sub_at.x + sub_w + gap if right else sub_at.x - gap, sub_at.y - sub_px * 0.35)
+		rect = rect.merge(Rect2(mark - Vector2(MARK_R, MARK_R), Vector2(MARK_R, MARK_R) * 2.0))
 	return {"text": text, "at": at, "px": px, "sub": sub, "sub_at": sub_at, "sub_px": sub_px, "rect": rect,
-		"x": x + (b.nudge.x if _rally else 0.0), "right": right}
+		"x": x + (b.nudge.x if _rally else 0.0), "right": right, "mark": mark}
 
 
 ## Rally mode: names that would sit over another's give way. A ghost yields
@@ -1362,6 +1376,8 @@ func _draw_captions() -> void:
 	for op in _caption_ops:
 		if op[0] == "rect":
 			_captions.draw_rect(op[1], op[2])
+		elif op[0] == "dot":
+			_captions.draw_circle(op[1], op[2], op[3])
 		else:
 			_captions.draw_string(_font, op[1], op[2], HORIZONTAL_ALIGNMENT_LEFT, -1, op[3], op[4])
 	if _hover_k > 0.0 and not _hover_text.is_empty():
@@ -1379,6 +1395,12 @@ const HOVER_PX := 12.0           # how near a bough, twig or tip the pointer mus
 const HOVER_FADE := 0.18         # seconds to fade in or out
 const HOVER_SIZE := 11
 const HOVER_CHARS := 72          # a longer title is cut, with an ellipsis
+const STATUS_CHARS := 40         # a status on the hover line is cut to this (YGG-79)
+const TITLE_MIN_CHARS := 24      # the title keeps at least this beside a status
+const STATUS_STALE_S := 1800.0   # a status older than this, with a claim held, is marked
+const MARK_R := 1.6              # the stale mark's dot
+const MARK_GAP := 4.0            # between the second line and the dot
+const STALE_DIM := 0.6           # the second line's alpha, a step down, while marked
 const HOVER_OFFSET := Vector2(14.0, -10.0)
 var _hover_id := ""
 var _hover_k := 0.0
@@ -1439,16 +1461,47 @@ func hover_at(p: Vector2) -> Array:
 			d = minf(d, p.distance_to(Geometry2D.get_closest_point_to_segment(p, pts[-1], e)))
 		if d <= best:
 			best = d
-			out = [str(app.id), hover_line(title)]
+			var status := str(app.get("status")) if "status" in app else ""
+			var at := float(app.get("status_at")) if "status_at" in app else 0.0
+			var age := Time.get_unix_time_from_system() - at if at > 0.0 else -1.0
+			out = [str(app.id), hover_text(title, status, age)]
 	return out
+
+
+## The hover line with the team's Marshal status after the title (YGG-79):
+## TITLE  ·  STATUS, ITS AGE. No age when the daemon gave no time. The status
+## is cut to STATUS_CHARS and the title to what's left of HOVER_CHARS.
+static func hover_text(title: String, status := "", age_s := -1.0) -> String:
+	var st := _one_line(status)
+	if st.is_empty():
+		return hover_line(title)
+	var tail := "  ·  " + _cut(st, STATUS_CHARS) + ("" if age_s < 0.0 else ", " + _span(age_s))
+	return _cut(_one_line(title), maxi(TITLE_MIN_CHARS, HOVER_CHARS - tail.length())) + tail
+
+
+## Whether a team's status has gone stale (YGG-79): it holds a claim, and its
+## Marshal status, dated by the daemon, is older than STATUS_STALE_S. A status
+## the daemon gave no time for is never called stale: unknown isn't old.
+static func status_stale(app, now: float) -> bool:
+	if not ("status_at" in app and "story" in app):
+		return false
+	var at := float(app.get("status_at"))
+	return bool(app.get("alive")) and not str(app.get("story")).is_empty() \
+			and not str(app.get("status")).strip_edges().is_empty() \
+			and at > 0.0 and now - at > STATUS_STALE_S
+
+
+static func _one_line(text: String) -> String:
+	return " ".join(text.strip_edges().split("\n", false)).strip_edges()
+
+
+static func _cut(text: String, chars: int) -> String:
+	return text if text.length() <= chars else text.substr(0, chars - 1).strip_edges() + "…"
 
 
 ## A title as the hover shows it: one line, cut to HOVER_CHARS.
 static func hover_line(title: String) -> String:
-	var one := " ".join(title.strip_edges().split("\n", false)).strip_edges()
-	if one.length() > HOVER_CHARS:
-		one = one.substr(0, HOVER_CHARS - 1).strip_edges() + "…"
-	return one
+	return _cut(_one_line(title), HOVER_CHARS)
 
 
 ## Where the line stands, beside the pointer: above right, above left, below

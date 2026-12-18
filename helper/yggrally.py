@@ -849,6 +849,13 @@ class Feed:
 					"names": sorted({str(s.get("nickname", "")) for s in mine}),
 					"wake": str(mine[0].get("wake", "")) if mine else "",
 					"activity": working[0] if working else ("idle" if mine else "")}
+				# Its newest Marshal status and when it was set, by the daemon's
+				# clock (MAR-118, YGG-79), for the hover line and the stale mark.
+				status = self._newest_status(mine)
+				if status:
+					t["session"]["status"] = status[0]
+					if status[1]:
+						t["session"]["status_at_ms"] = status[1]
 				# A team is working while a session declares anything but idle
 				# (docs/stalls.md, rally's own rule).
 				t["running"] = bool(working)
@@ -869,6 +876,25 @@ class Feed:
 				t["last_ran_ms"] = self.last_ran[name]
 			out.append(t)
 		return out
+
+	@staticmethod
+	def _newest_status(mine):
+		"""(text, set_at_ms) of the newest status among a team's sessions, or
+		None. A status is dated by the daemon's `recorded.current_task_at`
+		(Marshal MAR-118); one without it (a daemon from before) has 0, never
+		a guessed time, and loses to any dated one."""
+		best = None
+		for s in mine:
+			text = str((s.get("declared") or {}).get("current_task") or "").strip()
+			if not text:
+				continue
+			try:
+				at = int((s.get("recorded") or {}).get("current_task_at") or 0)
+			except (TypeError, ValueError):
+				at = 0
+			if best is None or at > best[1]:
+				best = (text, at)
+		return best
 
 	def _lamplighter(self):
 		"""The lamplighter's report (helper/lamplighter_health.py, YGG-16), as
