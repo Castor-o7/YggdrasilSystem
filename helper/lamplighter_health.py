@@ -13,18 +13,30 @@
 # lamplighter's list (sparkling-pronghorn, 2026-12-15).
 #
 #   lamplighter_health.py [--once | --every 60] [--out PATH] [--on-watch NAME]
+#                         [--pin-status PATH]
 #
 # The report, written atomically (a sibling file, then a rename):
 #   {"at": ms, "interval": s, "host", "on_watch", "reporter": {"commit"?, "sha256"},
 #    "units": [{"name", "unit", "scope", "up", "state", "result"?, "since_ms"?, "reason"?}],
 #    "digest": {"up", "pid"?, "reason"?},
 #    "viewer": {"up", "address", "reason"?},
+#    "pin-check": {"up", "at_ms"?, "stale"?, "path"?, "reason"?, "behind"?, "behind_overdue"?, "notes"?},
 #    "tmp": {"used", "total"}, "root": {"used", "total"}}
 # A unit is up while its ActiveState is active; anything else, a unit that
 # can't be read included, is reported down with its state as the reason,
 # never left out. The viewer is up while 127.0.0.1:7300 takes a connection
 # (it answers 401 until sign-in, and that is still up). `reporter` says
 # which script wrote it, so a stale reporter shows.
+#
+# `pin-check` (YGG-81) is jade-blenny's Marshal pin check (Rally RAL-241,
+# scripts/murph/marshal-pin-check.sh): whether the running Marshal is the
+# deployed build. Its status file is read, never written. Lit while it's
+# fresh and names no problem; dark with its first problem as the reason;
+# dark and "stale" when the file is missing or older than two of the check's
+# 15-minute runs, the reason saying which. Sessions on an older shim
+# ("behind") don't darken it: the check's own `ok` is false for them, so this
+# goes by `problems`, and passes `behind`, `behind_overdue` and `notes` here
+# for the lamplighter alone.
 
 import hashlib
 import json
@@ -46,6 +58,8 @@ UNITS = [
 	("nerviewer", "edu.pdx.josh.nerviewer.service", "user"),
 ]
 VIEWER = ("127.0.0.1", 7300)
+PIN_STATUS = os.path.expanduser("~/.local/state/marshal-pin-check/status.json")
+PIN_STALE_MS = 30 * 60 * 1000   # two of the check's 15-minute runs
 
 
 def unit(name, unit_name, scope):
@@ -83,6 +97,38 @@ def viewer(address=VIEWER):
 			return {"up": True, "address": where}
 	except OSError as e:
 		return {"up": False, "address": where, "reason": "nothing answers at %s (%s)" % (where, e.strerror or e)}
+
+
+def pin(path=PIN_STATUS, now_ms=None):
+	"""The Marshal pin check's last run (YGG-81), as a lamp."""
+	now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+	try:
+		with open(path) as f:
+			d = json.load(f)
+	except FileNotFoundError:
+		return {"up": False, "stale": "missing", "path": path, "reason": "stale: no status file"}
+	except (OSError, ValueError):
+		return {"up": False, "reason": "the pin check's status can't be read"}
+	if not isinstance(d, dict) or not isinstance(d.get("at_ms"), int):
+		return {"up": False, "reason": "the pin check's status can't be read"}
+	out = {"up": True, "at_ms": d["at_ms"]}
+	# For the lamplighter's report alone (lucid-stag): never the lamp's state.
+	for key in ("behind", "notes"):
+		if isinstance(d.get(key), list) and d[key]:
+			out[key] = [str(b) for b in d[key]]
+	if d.get("behind_overdue") is True:
+		out["behind_overdue"] = True
+	age = now_ms - d["at_ms"]
+	if age > PIN_STALE_MS:
+		out.update({"up": False, "stale": "old",
+			"reason": "stale: last ran %d min ago" % (age // 60000)})
+		return out
+	problems = d.get("problems")
+	if not isinstance(problems, list):
+		return dict(out, up=False, reason="the pin check's status can't be read")
+	if problems:
+		out.update({"up": False, "reason": str(problems[0])})
+	return out
 
 
 def reporter():
@@ -123,7 +169,8 @@ def usage(path):
 	return {"used": total - s.f_bfree * s.f_frsize, "total": total}
 
 
-def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIEWER, me=None):
+def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIEWER, me=None,
+		pin_status=PIN_STATUS):
 	return {
 		"at": int(time.time() * 1000), "interval": interval,
 		"host": socket.gethostname(), "on_watch": on_watch,
@@ -131,6 +178,7 @@ def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIE
 		"units": [unit(*u) for u in units],
 		"digest": digest(digest_pid),
 		"viewer": viewer(viewer_at),
+		"pin-check": pin(pin_status),
 		"tmp": usage("/tmp"), "root": usage("/"),
 	}
 
@@ -146,6 +194,7 @@ def write(path, value):
 
 def main(argv):
 	every, once, out, on_watch = 60.0, False, OUT, os.environ.get("LAMPLIGHTER_NAME", "")
+	pin_status = PIN_STATUS
 	i = 0
 	while i < len(argv):
 		a = argv[i]
@@ -157,6 +206,8 @@ def main(argv):
 			out = argv[i + 1]; i += 1
 		elif a == "--on-watch" and i + 1 < len(argv):
 			on_watch = argv[i + 1]; i += 1
+		elif a == "--pin-status" and i + 1 < len(argv):
+			pin_status = argv[i + 1]; i += 1
 		else:
 			sys.stderr.write("lamplighter_health: unknown argument %s\n" % a)
 			return 2
@@ -164,7 +215,7 @@ def main(argv):
 	signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 	me = reporter()
 	while True:
-		write(out, report(every, on_watch, me=me))
+		write(out, report(every, on_watch, me=me, pin_status=pin_status))
 		if once:
 			return 0
 		time.sleep(every)

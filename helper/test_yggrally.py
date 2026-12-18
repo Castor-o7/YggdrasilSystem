@@ -803,10 +803,46 @@ esac""")
 		s.close()
 		self.assertFalse(self.lh.viewer(("127.0.0.1", port))["up"])
 
+	def test_pin_check_lamp(self):
+		"""YGG-81: lit fresh and with no problem, behind or not; dark with the
+		first problem; dark and stale when missing or past 30 minutes."""
+		path = os.path.join(self.tmp, "pin.json")
+		now = 1_797_589_633_201
+		def status(**d):
+			with open(path, "w") as f:
+				json.dump(dict({"at_ms": now - 60_000, "ok": True, "problems": [], "behind": []}, **d), f)
+			return self.lh.pin(path, now_ms=now)
+		self.assertEqual(status(), {"up": True, "at_ms": now - 60_000})
+		behind = status(ok=False, behind=["calm-glowworm@Murph (shim unknown unknown)"], behind_overdue=True,
+			notes=["couldn't fetch castor/main; judged against the last fetch"])
+		self.assertTrue(behind["up"], "sessions behind don't darken it, though the check's ok is false")
+		self.assertEqual(behind["behind"], ["calm-glowworm@Murph (shim unknown unknown)"])
+		self.assertTrue(behind["behind_overdue"], "overdue still doesn't darken it")
+		self.assertEqual(behind["notes"], ["couldn't fetch castor/main; judged against the last fetch"])
+		bad = status(ok=False, problems=["the running daemon isn't the deployed build", "the shim isn't either"])
+		self.assertEqual((bad["up"], bad["reason"]), (False, "the running daemon isn't the deployed build"))
+		old = status(at_ms=now - 31 * 60_000)
+		self.assertEqual((old["up"], old["stale"], old["reason"]), (False, "old", "stale: last ran 31 min ago"))
+		self.assertTrue(status(at_ms=now - 29 * 60_000)["up"], "within two runs")
+		os.remove(path)
+		gone = self.lh.pin(path, now_ms=now)
+		self.assertEqual((gone["up"], gone["stale"]), (False, "missing"))
+		self.assertEqual((gone["reason"], gone["path"]), ("stale: no status file", path))
+		with open(path, "w") as f:
+			f.write("{not json")
+		self.assertEqual(self.lh.pin(path, now_ms=now), {"up": False, "reason": "the pin check's status can't be read"})
+		# Through yggrally: a lamp named pin-check, its reason, no behind list.
+		lamp = yggrally.Feed._lamp("pin-check", bad)
+		self.assertEqual(lamp, {"name": "pin-check", "up": False, "reason": "the running daemon isn't the deployed build"})
+
 	def test_once_writes_atomically_and_yggrally_reads_it(self):
 		self.fake_systemctl("printf 'LoadState=loaded\\nActiveState=active\\nSubState=running\\n'")
 		out = os.path.join(self.tmp, "state", "health.json")
-		self.assertEqual(self.lh.main(["--once", "--out", out, "--on-watch", "lamp", "--every", "45"]), 0)
+		pin = os.path.join(self.tmp, "pin-status.json")
+		with open(pin, "w") as f:
+			json.dump({"at_ms": int(time.time() * 1000), "ok": True, "problems": [], "behind": []}, f)
+		self.assertEqual(self.lh.main(["--once", "--out", out, "--on-watch", "lamp", "--every", "45",
+			"--pin-status", pin]), 0)
 		self.assertEqual(os.listdir(os.path.dirname(out)), ["health.json"], "no temporary left behind")
 		with open(out) as f:
 			d = json.load(f)
@@ -816,7 +852,8 @@ esac""")
 		f = yggrally.Feed(dict(yggrally.parse_args([]), lamplighter=out))
 		lamp = f._lamplighter()
 		self.assertTrue(lamp["up"])
-		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 2)
+		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 3, "the units, digest, viewer and pin-check")
+		self.assertEqual(lamp["daemons"][-1], {"name": "pin-check", "up": True})
 		self.assertEqual(self.lh.main(["--bogus"]), 2)
 
 

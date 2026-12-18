@@ -929,7 +929,8 @@ class Feed:
 		for u in d.get("units", []):
 			if isinstance(u, dict):
 				lamps.append(self._lamp(u.get("name", u.get("unit", "")), u))
-		for name in ("digest", "viewer"):
+		# YGG-81: the Marshal pin check's lamp, after the viewer.
+		for name in ("digest", "viewer", "pin-check"):
 			if isinstance(d.get(name), dict):
 				lamps.append(self._lamp(name, d[name]))
 		out["daemons"] = lamps

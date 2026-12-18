@@ -66,7 +66,7 @@ func _ready() -> void:
 	_src.seek(10.0)
 	await _seconds(1.0)
 	_check(not (b in hull.stowed) and b.visible, "calm: out of the stow, with the watchman")
-	_check(dial.lamps().size() == 7 and dial.dark().is_empty(), "calm: 7 lamps, all lit")
+	_check(dial.lamps().size() == 8 and dial.dark().is_empty(), "calm: 8 lamps, all lit (YGG-81: the pin check)")
 	_check(_keys().is_empty() and not b.failing, "calm: nothing proposed, no rabbits")
 	var calm_lines: Array = dial.lines(true).map(func(l): return l[0])
 	_check(calm_lines == ["/TMP 4.1 / 16 GB · DISK 53%", "ON WATCH SPARKLING-PRONGHORN"], "calm: the gauges and who's on watch (%s)" % [calm_lines])
@@ -111,6 +111,24 @@ func _ready() -> void:
 	await _seconds(dial.BREATH + 0.3)
 	_check(dial._relit.is_empty() and dial._breath_of("ci-local") == 0.0, "once: the breath is over and the lamp rests")
 
+	# YGG-81: the Marshal pin check dark, with its first problem: the
+	# lamplighter's to raise, its line under the disc.
+	_feed({"pin-check": "the running daemon isn't the deployed build"}, 0.2, 0.5)
+	await _frames(4)
+	var pin_keys := _keys()
+	_check(pin_keys.get("lamp:pin-check", [0, "", ""])[2] == "the running daemon isn't the deployed build",
+		"a dark pin check is proposed, with its problem (%s)" % [pin_keys.keys()])
+	var pin_lines: Array = dial.lines(true).map(func(l): return l[0])
+	_check(pin_lines[0] == "PIN-CHECK · THE RUNNING DAEMON ISN'T THE DEPLOYED BUILD", "its line under the disc (%s)" % [pin_lines])
+	_check(dial.dark().size() == 1 and dial.lamps().size() == 8, "one of eight dark")
+	await _shot("pin_check")
+
+	_feed({}, 0.2, 0.5)
+	await _frames(4)
+	_check(not _keys().has("lamp:pin-check"), "the pin check lit again: withdrawn")
+	await _seconds(dial.BREATH + 0.3)
+
+
 	# The report goes stale: past two intervals it fails, with rabbits.
 	Rally.ingest({"kind": "state", "interval": 2.0, "service": {"up": true},
 		"lamplighter": {"up": false, "reason": "the lamplighter's report is 4 min old"}})
@@ -120,7 +138,7 @@ func _ready() -> void:
 	_check(_keys().has("lamp:quiet"), "the lamplighter quiet is proposed")
 	var stale: Array = dial.lines(false).map(func(l): return l[0])
 	_check(stale[0] == "THE LAMPLIGHTER'S REPORT IS 4 MIN OLD" and stale[1].begins_with("AS OF "), "why, then as of (%s)" % [stale])
-	_check(dial.lamps().size() == 7, "its last lamps are kept, in the ghost register")
+	_check(dial.lamps().size() == 8, "its last lamps are kept, in the ghost register")
 	await _shot("stale")
 
 	Rally.stop()
