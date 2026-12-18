@@ -57,7 +57,7 @@ A 200 px SigilBlock, right column, index 1 (under NERViewer).
 
   | Light | Source on Murph | Note |
   |---|---|---|
-  | rally | `systemctl --user is-active rally.service`; then a TLS `GET /v1/whoami` on `192.168.1.241:6300` (`~/.config/systemd/user/rally.service`) | **inactive right now.** Active-but-not-answering is its own state |
+  | rally | `systemctl --user is-active rally.service`; then a TLS `GET /v1/whoami` on Murph's LAN address, port `6300`, as the pairing's `client.json` names it (`~/.config/systemd/user/rally.service`) | **inactive right now.** Active-but-not-answering is its own state |
   | marshal | `marshal-daemon.service` (+ `marshal-postgres.service` as its precondition) | active; binds 6155/6156 per drop-ins |
   | digest | **no unit.** A process held by `~/.config/rally/digest.pid`, logging to `digest.log` (`~/src/rally/docs/watchman.md` §3) | pidfile names pid 133324 / mellow-weevil, **dead**; log last wrote 2026-11-29 17:58. `rally brief --digest-quiet-after 10m` is the doc'd staleness check |
   | ci-local | `ci-local.service`; per-job state in `~/.cache/ci/state.json` (`~/src/rally/docs/ci-local.md:53`) | active |
@@ -129,7 +129,7 @@ There is one band and one sentence. **Only one thing asks for attention at a tim
    has no source.
 2. **The digest has no unit**, and its pidfile is stale (dead since 2026-11-29). Should it become a systemd
    user unit, so the lamp reads like the other three? Agents can't write unit files, so this one is yours.
-3. **Can the cockpit reach rally at all?** It binds `192.168.1.241:6300` over TLS with its own cert. The cockpit
+3. **Can the cockpit reach rally at all?** It binds Murph's LAN address (DHCP, so it moves), port `6300`, over TLS with its own cert. The cockpit
    needs a read credential (the watchman's `client.json`, or a read-only one), and the service is down now.
 4. **Gold on the rail** marks verifies, which are past events. That bends the rule "gold is for what is live or
    frontmost" (SPEC principle 3). Keep the gold, or use `cool` for verifies?

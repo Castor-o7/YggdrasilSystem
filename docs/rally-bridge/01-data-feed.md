@@ -29,7 +29,7 @@ uses the same credential. A 404 `no such route` is reported as "the service is o
 (`client.rs:174-195`). Every list carries `untrusted_text`: names, notes and evidence are agent-written (R
 `src/views.rs:16`).
 
-**Where things run.** The service is on Murph at `192.168.1.241:6300` (R `docs/deploy-murph.md:3`,
+**Where things run.** The service is on Murph, at Murph's LAN address, port `6300`; the address comes from DHCP and moves, so read it from the pairing's `client.json` rather than from here (R `docs/deploy-murph.md:3`,
 `docs/service.md:117`). The cockpit runs on Murph (Plasma) and on the M2 (Y `README.md`). From the Mac, the
 service is reachable over the LAN, and the viewer is not.
 
