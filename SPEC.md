@@ -686,14 +686,22 @@ holds and the session facts keep their last value. A team withers for
 good only when a good read no longer lists it.
 
 **No roster reader** (YGG-42). The helper tries the roster readers in
-order: `rally roster` (RAL-207, YGG-58), then `marshal-roster` (the
-lamplighter's standalone read-only reader) as the fallback, then
-`marshal-shim roster`. When none runs, because each is
+order: `rally roster` (RAL-207, YGG-58), then `marshal-shim roster` as
+the fallback. The lamplighter's standalone `marshal-roster`, a
+0.60.2-era reader, is retired (YGG-80). When none runs, because each is
 missing or doesn't know the command, Marshal is down with `no_reader`:
 `Rally.no_reader()`, and the watchman raises a caution, "no roster
 reader", with the helper's reason. It never raises "marshal unreachable",
 since nothing has asked the daemon. Only a reader that runs and gets no
-roster is unreachable, which is critical.
+roster is unreachable, which is critical, and its reason is the first
+reader that ran's, never a fallback's after it.
+
+The readers run without `XDG_CONFIG_HOME` (YGG-80), so they find the
+daemon's address, certificate pin and local token in `~/.config/marshal`,
+as the helper finds Rally's pairing in `~/.config/rally`. A cockpit
+started with a scratch config dir (for Godot, or NERViewer's dock) still
+reads the real Marshal; under TLS a scratch dir would have no pin or
+token, and the cockpit would show Marshal down while plain mode worked.
 
 **The crew's pace** (YGG-33, M6 "the voyage loop"). The drive reads two
 numbers and one signal. `running_count()` is how many teams run a job

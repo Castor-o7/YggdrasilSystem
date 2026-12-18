@@ -142,9 +142,9 @@ class Fixture(unittest.TestCase):
 	def setUp(self):
 		self.tmp = tempfile.mkdtemp()
 
-	def roster_cmd(self, roster=None, fail=None):
+	def roster_cmd(self, roster=None, fail=None, name="fake-roster"):
 		"""A fake `<cmd> roster` on disk: prints `roster`, or fails with `fail`."""
-		path = os.path.join(self.tmp, "fake-roster")
+		path = os.path.join(self.tmp, name)
 		with open(path, "w") as f:
 			f.write("#!/bin/sh\n")
 			if fail:
@@ -436,15 +436,15 @@ class StateTests(Fixture):
 		Marshal down (YGG-42). Only a reader that runs and fails is that."""
 		svc = FakeService(routes())
 		unknown = self.roster_cmd(fail="unrecognized subcommand 'roster'")
-		f = self.feed(svc, "/nonexistent/marshal-roster,%s" % unknown)
+		f = self.feed(svc, "/nonexistent/roster-reader,%s" % unknown)
 		f.tick_side_sources({"roster": True})
 		m = f.state(True)["marshal"]
 		self.assertFalse(m["up"])
 		self.assertTrue(m.get("no_reader"), m)
 		self.assertIn("no roster reader", m["reason"])
-		self.assertIn("marshal-roster isn't installed", m["reason"])
+		self.assertIn("roster-reader isn't installed", m["reason"])
 		self.assertIn("has no roster command", m["reason"])
-		f.opts["roster"] = "/nonexistent/marshal-roster,%s" % self.roster_cmd(fail="could not reach the daemon at ws://localhost:6155 within 10s")
+		f.opts["roster"] = "/nonexistent/roster-reader,%s" % self.roster_cmd(fail="could not reach the daemon at ws://localhost:6155 within 10s")
 		f.tick_side_sources({"roster": True})
 		m = f.state(True)["marshal"]
 		self.assertFalse(m["up"])
@@ -454,11 +454,44 @@ class StateTests(Fixture):
 	def test_the_first_reader_that_runs(self):
 		svc = FakeService(routes())
 		roster = {"read_at": NOW, "sessions": [{"nickname": "deft-pelican", "wake": "channel", "declared": {"activity": "busy"}}]}
-		f = self.feed(svc, "/nonexistent/marshal-roster, %s" % self.roster_cmd(roster))
+		f = self.feed(svc, "/nonexistent/roster-reader, %s" % self.roster_cmd(roster))
 		f.tick_side_sources({"roster": True})
 		self.assertTrue(f.state(True)["marshal"]["up"])
-		self.assertEqual(yggrally.parse_args([])["roster"].split(","), ["rally roster", "marshal-roster", "marshal-shim roster"],
-			"rally roster first, no extra binary (YGG-58); marshal-roster the fallback")
+		self.assertEqual(yggrally.parse_args([])["roster"].split(","), ["rally roster", "marshal-shim roster"],
+			"rally roster first, no extra binary (YGG-58); marshal-shim the fallback, marshal-roster retired (YGG-80)")
+
+	def test_the_first_reader_that_ran_gives_the_reason(self):
+		"""YGG-80: rally roster fails, then the fallback can't connect: Marshal
+		is down with rally roster's reason, not the fallback's."""
+		svc = FakeService(routes())
+		first = self.roster_cmd(fail="no source gives a roster: tls pin mismatch", name="first")
+		second = self.roster_cmd(fail="could not reach the daemon at ws://localhost:6155 within 10s", name="second")
+		f = self.feed(svc, "/nonexistent/roster-reader,%s,%s" % (first, second))
+		f.tick_side_sources({"roster": True})
+		m = f.state(True)["marshal"]
+		self.assertFalse(m["up"])
+		self.assertNotIn("no_reader", m)
+		self.assertEqual(m["reason"], "no roster: %s: no source gives a roster: tls pin mismatch" % first)
+
+	def test_readers_run_with_the_real_config_dir(self):
+		"""YGG-80: a cockpit given a scratch XDG_CONFIG_HOME still has its
+		readers find ~/.config/marshal (the daemon's pin and token under TLS)."""
+		svc = FakeService(routes())
+		path = os.path.join(self.tmp, "env-roster")
+		with open(path, "w") as out:
+			out.write("#!/bin/sh\n")
+			out.write('printf \'{"read_at": 1, "sessions": [], "xdg": "%s"}\' "${XDG_CONFIG_HOME-unset}"\n')
+		os.chmod(path, 0o755)
+		old = os.environ.get("XDG_CONFIG_HOME")
+		os.environ["XDG_CONFIG_HOME"] = os.path.join(self.tmp, "scratch-config")
+		try:
+			f = self.feed(svc, path)
+			self.assertEqual(f.read_roster()["xdg"], "unset")
+		finally:
+			if old is None:
+				del os.environ["XDG_CONFIG_HOME"]
+			else:
+				os.environ["XDG_CONFIG_HOME"] = old
 
 	def test_last_ran_holds_through_idle_and_marshal_down(self):
 		svc = FakeService(routes())

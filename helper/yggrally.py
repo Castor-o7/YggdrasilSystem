@@ -15,10 +15,15 @@
 #     2026-12-15). GET only: it never writes, never uses the viewer's
 #     /api/status or /api/tick;
 #   - the roster, from the first of --roster's command lines that prints one
-#     (default "rally roster,marshal-roster,marshal-shim roster"). `rally
-#     roster` (RAL-207) comes first, so no extra binary is needed (YGG-58); the
-#     lamplighter's standalone marshal-roster is the fallback; upstream
-#     marshal-shim 0.60 dropped `roster`.
+#     (default "rally roster,marshal-shim roster"). `rally roster` (RAL-207)
+#     comes first, so no extra binary is needed (YGG-58); marshal-shim, which
+#     has had `roster` again since the fork's 0.61, is the fallback. The
+#     lamplighter's standalone marshal-roster, a 0.60.2-era reader, is retired
+#     (YGG-80). The readers run without XDG_CONFIG_HOME, so they find the
+#     daemon's address, pin and token in ~/.config/marshal, as this reads
+#     Rally's pairing from ~/.config/rally: a cockpit given a scratch config
+#     dir for Godot still reads the real Marshal (under TLS it would fail).
+#     When readers fail, the reason given is the first that ran's.
 #     When no reader runs (each missing or not knowing the command) Marshal
 #     is down with "no_reader": true, a caution on the cockpit, never "Marshal
 #     unreachable"; only a reader that runs and gets no roster is that
@@ -466,18 +471,20 @@ class Feed:
 
 	def read_roster(self):
 		why = []
-		ran = False         # a reader ran and knew the command: its failure is Marshal's
+		ran = None          # the first reader that ran and knew the command: its failure is Marshal's
+		# YGG-80: the real config dir, whatever the cockpit was given.
+		env = {k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"}
 		for line in [c.strip() for c in self.opts["roster"].split(",") if c.strip()]:
 			argv = shlex.split(line)
 			cmd = argv[0]
 			try:
-				out = subprocess.run(argv, capture_output=True, text=True, timeout=20)
+				out = subprocess.run(argv, capture_output=True, text=True, timeout=20, env=env)
 			except (FileNotFoundError, PermissionError):
 				why.append("%s isn't installed" % cmd)
 				continue
 			except subprocess.TimeoutExpired:
-				ran = True
 				why.append("%s took too long" % cmd)
+				ran = ran or why[-1]
 				continue
 			if out.returncode != 0:
 				first = (out.stderr.strip().splitlines() or ["failed"])[0]
@@ -485,25 +492,29 @@ class Feed:
 				if UNKNOWN_COMMAND.search(first):
 					why.append("%s has no roster command" % line)
 				else:
-					ran = True
 					why.append("%s: %s" % (cmd, first[:80]))
+					ran = ran or why[-1]
 				continue
-			ran = True
 			try:
 				d = json.loads(out.stdout)
 			except ValueError:
 				why.append("%s printed no JSON" % cmd)
+				ran = ran or why[-1]
 				continue
 			if isinstance(d, dict) and isinstance(d.get("sessions"), list):
 				return d
 			why.append("%s printed no roster" % cmd)
-		if not ran:
+			ran = ran or why[-1]
+		if ran is None:
 			raise NoReader("no roster reader: " + "; ".join(why) if why else "no roster command given")
-		raise Down("no roster: " + "; ".join(why))
+		# YGG-80: the first reader that ran says why, not a fallback after it.
+		raise Down("no roster: " + ran)
 
 	def read_stalls(self):
 		# Rally's stalls read the roster their own way (RAL-199).
-		env = dict(os.environ, RALLY_CONFIG=self.opts["config"])
+		# YGG-80: and from the real config dir, as the roster's readers.
+		env = {k: v for k, v in os.environ.items() if k != "XDG_CONFIG_HOME"}
+		env["RALLY_CONFIG"] = self.opts["config"]
 		window_ms, window_from = self.window()
 		try:
 			out = subprocess.run([self.opts["rally"], "stalls", "--quiet-after", "%ds" % (window_ms // 1000)],
@@ -953,7 +964,7 @@ def parse_args(argv):
 	opts = {"interval": 30.0, "probe": 10.0, "roster_every": 30.0, "stalls_every": 60.0,
 		"roadmaps_every": 300.0, "once": False, "lamplighter": None, "after": None,
 		"config": os.path.expanduser("~/.config/rally/viewer.json"),
-		"rally": "rally", "roster": "rally roster,marshal-roster,marshal-shim roster"}
+		"rally": "rally", "roster": "rally roster,marshal-shim roster"}
 	i = 0
 	while i < len(argv):
 		a = argv[i]

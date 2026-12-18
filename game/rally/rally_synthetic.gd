@@ -64,7 +64,7 @@ const EFFORT := {
 	"balmy-earwig": [0.8, 0.15, 0.1],
 	"idle-ibis": [0.0, 0.0, 40.0],
 }
-const NO_READER := "no roster reader: marshal-roster isn't installed; rally roster has no roster command; marshal-shim roster has no roster command"
+const NO_READER := "no roster reader: rally isn't installed; marshal-shim roster has no roster command"
 const DAY_OPEN_AT := 5.0
 const DAY_IDLE_AT := 35.0
 const DAY_RESUME_AT := 75.0
