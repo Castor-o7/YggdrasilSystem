@@ -17,6 +17,18 @@
 # - Otherwise one /proc scan per sample, shared by every such session: the
 #   subtree under the root, utime+stime+cutime+cstime, so short-lived children
 #   reaped inside the tree still count.
+# jobs (YGG-82), for the quiet-job and waiting-on-CI states the cockpit doesn't
+# draw yet: per session, when the newest and the oldest process under its
+# agent started, leaving out its marshal-shim and what runs under that, and
+# whether a `timeout N ...` among them is still inside its limit, with what it
+# bounds when that's `rally wait-green` or `gh pr checks`:
+#
+#   jobs = cpu.jobs({session_id: pid, ...})
+#   -> {session_id: {"children": n, "newest_child_ms"?, "oldest_child_ms"?,
+#                    "bounded"?: {"limit_s", "ends_ms", "inside", "what"?}}}
+#
+# Start times are epoch ms, from starttime (ticks since boot) and btime in
+# /proc/stat. One more /proc scan, read-only, with each `timeout`'s cmdline.
 # A session is absent from the result on its first sample (no baseline yet),
 # when its root changed (another pid, a reused pid's new starttime, or the
 # other read), or when a read failed. Never 0 for "unknown".
@@ -25,6 +37,42 @@ import os
 import time
 
 ROOT_NAMES = ("claude", "codex", "node")
+SHIM = "marshal-shim"
+# What a `timeout` bounds that the cockpit names (YGG-82): argv prefixes.
+WAITS = ((("rally", "wait-green"), "rally wait-green"), (("gh", "pr", "checks"), "gh pr checks"))
+_UNITS = {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}
+
+
+def bounded(argv, started_ms, now_ms):
+	"""A `timeout [opts] DURATION CMD...` started at started_ms: its limit,
+	when it ends, whether now is inside it, and what it bounds when that's a
+	wait the cockpit names. None when argv isn't one."""
+	if not argv or os.path.basename(argv[0]) != "timeout":
+		return None
+	i = 1
+	while i < len(argv) and argv[i].startswith("-") and argv[i] != "--":
+		if argv[i] in ("-k", "-s", "--kill-after", "--signal"):
+			i += 1   # takes a value
+		i += 1
+	if i < len(argv) and argv[i] == "--":
+		i += 1
+	if i >= len(argv):
+		return None
+	dur = argv[i]
+	unit = dur[-1] if dur and dur[-1] in "smhd" else ""
+	try:
+		limit = float(dur[:-1] if unit else dur) * _UNITS[unit]
+	except ValueError:
+		return None
+	if limit <= 0:
+		return None   # timeout 0: no limit
+	ends = started_ms + int(limit * 1000)
+	out = {"limit_s": round(limit, 3), "ends_ms": ends, "inside": now_ms < ends}
+	cmd = [os.path.basename(argv[i + 1])] + argv[i + 2:] if i + 1 < len(argv) else []
+	for prefix, name in WAITS:
+		if tuple(cmd[:len(prefix)]) == prefix:
+			out["what"] = name
+	return out
 
 
 class Sampler:
@@ -79,6 +127,64 @@ class Sampler:
 				del self._base[sid]
 		return out
 
+	def jobs(self, roots, now_ms=None):
+		now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+		btime = self._btime()
+		if btime is None:
+			return {}
+		procs = self._scan()
+		kids = {}
+		for p, row in procs.items():
+			kids.setdefault(row[0], []).append(p)
+		out = {}
+		for sid, pid in roots.items():
+			got = self._root(pid)
+			if not got or got[0] not in procs:
+				continue
+			root = got[0]
+			under, stack = [], list(kids.get(root, ()))
+			seen = set()
+			while stack:
+				p = stack.pop()
+				if p in seen or p == pid or self._comm(p) == SHIM:
+					continue   # the session's own shim, and anything under it
+				seen.add(p)
+				under.append(p)
+				stack.extend(kids.get(p, ()))
+			row = {"children": len(under)}
+			if under:
+				starts = [btime * 1000 + procs[p][2] * 1000 // self.hz for p in under]
+				row["newest_child_ms"] = max(starts)
+				row["oldest_child_ms"] = min(starts)
+				best = None
+				for p, at in zip(under, starts):
+					if self._comm(p) != "timeout":
+						continue
+					b = bounded(self._cmdline(p), at, now_ms)
+					if b and (best is None or (b["inside"], -b["ends_ms"]) > (best["inside"], -best["ends_ms"])):
+						best = b
+				if best:
+					row["bounded"] = best
+			out[sid] = row
+		return out
+
+	def _btime(self):
+		try:
+			with open(os.path.join(self.proc, "stat")) as f:
+				for line in f:
+					if line.startswith("btime "):
+						return int(line.split()[1])
+		except (OSError, ValueError, IndexError):
+			pass
+		return None
+
+	def _cmdline(self, pid):
+		try:
+			with open(os.path.join(self.proc, str(pid), "cmdline"), "rb") as f:
+				return [a.decode("utf-8", "replace") for a in f.read().split(b"\0") if a]
+		except OSError:
+			return []
+
 	# (pid, starttime) of the session's root: the shim's parent when that is the
 	# agent itself, else the pid as given. None when either can't be read.
 	def _root(self, pid):
@@ -132,7 +238,7 @@ class Sampler:
 			pass
 		return None
 
-	# Every process: pid -> (ppid, CPU ticks including reaped children's).
+	# Every process: pid -> (ppid, CPU ticks including reaped children's, starttime).
 	def _scan(self):
 		procs = {}
 		try:
@@ -143,7 +249,7 @@ class Sampler:
 			if d.isdigit():
 				st = self._stat(d)
 				if st:
-					procs[int(d)] = (st[1], st[11] + st[12] + st[13] + st[14])
+					procs[int(d)] = (st[1], st[11] + st[12] + st[13] + st[14], st[19])
 		return procs
 
 	# CPU seconds of root and everything under it, or None when root is gone.
@@ -151,7 +257,7 @@ class Sampler:
 		if root not in procs:
 			return None
 		kids = {}
-		for p, (pp, _) in procs.items():
+		for p, (pp, *_) in procs.items():
 			kids.setdefault(pp, []).append(p)
 		total, stack, seen = 0, [root], set()
 		while stack:

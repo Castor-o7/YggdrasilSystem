@@ -96,6 +96,13 @@ EFFORT_WINDOW_MS = 300000  # active_frac: the share of the reads in this trailin
 # no activity for STUCK_AFTER_MS, and CPU known and under STUCK_CPU cores.
 STUCK_AFTER_MS = 300000
 STUCK_CPU = 0.2
+# Deaf (YGG-82, not drawn yet): connected, not parked in a wait, and either
+# idle with no wake path (wake "none", or "unreachable", MAR-114) this long...
+DEAF_IDLE_MS = 600000
+# ...or declaring busy with no activity this long: a frozen turn.
+DEAF_BUSY_MS = 1800000
+# Crew idle (YGG-82, not drawn yet): every team quiet this long.
+CREW_IDLE_MS = 600000
 SEED_RECORDS = 600         # records read at start, for each team's last record
 SEED_TICKER = 5            # of those, the newest ticker records sent at start (YGG-49)
 LAMPLIGHTER = os.path.expanduser("~/.local/state/lamplighter/health.json")
@@ -265,6 +272,7 @@ class Feed:
 		self.cpu = {}              # session_id -> {"cores", "read_ms"}, from the last roster read
 		self.cpu_at = 0            # when that read was made: effort.cpu_at_ms
 		self.cpu_sampler = proc_cpu.Sampler() if proc_cpu is not None else None
+		self.jobs = {}             # session_id -> proc_cpu.jobs' row, from the last roster read (YGG-82)
 		self.marshal = {"up": False, "reason": "not read yet"}
 		self.stalls = None
 		self.roadmaps = None
@@ -436,6 +444,12 @@ class Feed:
 			except Exception as e:   # a reader's fault mustn't stop the feed
 				log("proc_cpu: %s" % e)
 				self.cpu = {}
+			jobs = getattr(self.cpu_sampler, "jobs", None)   # a stand-in may have none
+			try:
+				self.jobs = (jobs(roots) or {}) if jobs else {}
+			except Exception as e:
+				log("proc_cpu jobs: %s" % e)
+				self.jobs = {}
 
 	@staticmethod
 	def _stuck(effort, claimed, resting, now, waiting=False):
@@ -467,7 +481,86 @@ class Feed:
 		if got:
 			out["cpu"] = round(sum(float(g["cores"]) for g in got), 3)
 			out["cpu_at_ms"] = self.cpu_at   # when, not how long (proc_cpu's read_ms)
+		out.update(self._team_jobs(mine))
 		return out
+
+	def _team_jobs(self, mine):
+		"""YGG-82, not drawn yet: across a team's sessions read on this host,
+		when its newest and oldest job process started, and the bounded wait
+		(`timeout N ...`) ending last, preferring one still inside its limit."""
+		rows = [self.jobs[str(s.get("session_id"))] for s in mine if str(s.get("session_id")) in self.jobs]
+		out = {}
+		news = [r["newest_child_ms"] for r in rows if "newest_child_ms" in r]
+		olds = [r["oldest_child_ms"] for r in rows if "oldest_child_ms" in r]
+		if news:
+			out["newest_child_ms"] = max(news)
+			out["oldest_child_ms"] = min(olds)
+		bs = [r["bounded"] for r in rows if "bounded" in r]
+		if bs:
+			out["bounded"] = max(bs, key=lambda b: (b["inside"], b["ends_ms"]))
+		return out
+
+	@staticmethod
+	def _deaf_s(s, now):
+		"""YGG-82, not drawn yet: how long, in whole seconds, session `s`
+		(a roster row) has been deaf, or None. Deaf is connected and not parked
+		in a Marshal wait, and either idle with no wake path (wake "none" or
+		"unreachable") for DEAF_IDLE_MS, or declaring busy with no activity for
+		DEAF_BUSY_MS. An ended session is off the roster, so never deaf; one
+		mid-turn touches last_activity_at far more often than that."""
+		if not isinstance(s, dict):
+			return None
+		rec = s.get("recorded") or {}
+		d = s.get("declared") or {}
+		if rec.get("waiting") or s.get("wake") == "waiting" or rec.get("bound_to_connection") is False:
+			return None
+		last = d.get("last_activity_at")
+		if not isinstance(last, (int, float)) or last <= 0:
+			return None
+		quiet = now - int(last)
+		busy = str(d.get("activity") or "") == "busy" or s.get("wake") == "busy"
+		if busy:
+			return quiet // 1000 if quiet >= DEAF_BUSY_MS else None
+		if s.get("wake") in ("none", "unreachable") and quiet >= DEAF_IDLE_MS:
+			return quiet // 1000
+		return None
+
+	def _deaf_off_tree(self, names, now):
+		"""YGG-82, not drawn yet: the deaf sessions on no team in the picture
+		(a1's, holding nothing), oldest first, for the watchman disc."""
+		out = []
+		for s in (self.roster or {}).get("sessions", []) if self.marshal.get("up") else []:
+			if not isinstance(s, dict) or str(s.get("nickname", "")) in names:
+				continue
+			deaf = self._deaf_s(s, now)
+			if deaf is not None:
+				machine = str((s.get("declared") or {}).get("machine", "")).split(".")[0]
+				out.append({"nickname": str(s.get("nickname", "")), "machine": machine, "deaf_s": deaf})
+		return sorted(out, key=lambda r: -r["deaf_s"])
+
+	@staticmethod
+	def _crew_idle(teams, need, now):
+		"""YGG-82, not drawn yet: {"since_ms"} while every team in the
+		picture that isn't resting has sessions, none of them working, no job
+		running, no operator need open, and has been so CREW_IDLE_MS since the
+		newest activity among them; None otherwise, or when it can't be told
+		(no roster read, or no team at all). A Marshal wait counts as idle:
+		every agent parks in one between turns."""
+		live = [t for t in teams if not t.get("resting")]
+		if not live or need:
+			return None
+		lasts = []
+		for t in live:
+			sess = t.get("session")
+			if sess is None or not sess.get("count") or sess.get("working") or t.get("running"):
+				return None
+			last = (t.get("effort") or {}).get("last_activity_ms")
+			if last:
+				lasts.append(int(last))
+		if not lasts:
+			return None
+		since = max(lasts)
+		return {"since_ms": since} if now - since >= CREW_IDLE_MS else None
 
 	def read_roster(self):
 		why = []
@@ -691,6 +784,14 @@ class Feed:
 			if self.stalls is not None:
 				line["stalls"] = self.stalls
 			line["teams"] = self._teams(open_rally, projects, brief) if open_rally else []
+			# YGG-82, not drawn yet: deaf sessions on no team, and the crew idle.
+			now = now_ms()
+			deaf = self._deaf_off_tree({t["name"] for t in line["teams"]}, now)
+			if deaf:
+				line["deaf"] = deaf
+			idle = self._crew_idle(line["teams"], need, now)
+			if idle:
+				line["crew_idle"] = idle
 			self._need(need)
 		except Down as e:
 			self.lost()
@@ -879,6 +980,10 @@ class Feed:
 					stuck = self._stuck(t["effort"], bool(c), t["resting"], now_ms(), waiting)
 					if stuck is not None:
 						t["effort"]["stuck_since_ms"] = stuck
+					# YGG-82, not drawn yet: deaf while every session of it is.
+					deafs = [self._deaf_s(s, now_ms()) for s in mine]
+					if all(d is not None for d in deafs):
+						t["session"]["deaf_s"] = min(deafs)
 				if working:
 					self.last_ran[name] = now_ms()
 			# Without a roster read `running` is unknown, and left out: Rally

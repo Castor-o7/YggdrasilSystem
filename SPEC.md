@@ -741,8 +741,13 @@ text.
      "stalls":{"window_ms", "window_from", "rows":[{"team", "row"}]},
      "teams":[{"name", "story"?, "story_title"?, "leg"?, "part"?, "claim_since_ms"?, "first_record_ms",
                "last_record_ms", "running"?, "last_ran_ms"?, "resting", "stall", "succeeds"?,
-               "session"?:{"count", "working", "wake", "activity", "names", "status"?, "status_at_ms"?},
-               "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_at_ms"?, "stuck_since_ms"?}}],
+               "session"?:{"count", "working", "wake", "activity", "names", "status"?, "status_at_ms"?,
+                           "deaf_s"?},
+               "effort"?:{"active_frac", "last_activity_ms"?, "cpu"?, "cpu_at_ms"?, "stuck_since_ms"?,
+                          "newest_child_ms"?, "oldest_child_ms"?,
+                          "bounded"?:{"limit_s", "ends_ms", "inside", "what"?}}}],
+     "deaf"?:[{"nickname", "machine", "deaf_s"}],                  # YGG-82, not drawn yet
+     "crew_idle"?:{"since_ms"},                                    # YGG-82, not drawn yet
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
                     "daemons":[{"name", "up", "reason"?}], "lit",
@@ -862,6 +867,34 @@ token only once the certificate matches. It never touches the viewer's
   the stall window, warm at its end. The cpu time field is
   `cpu_at_ms` (was `cpu_read_ms`: it's when, not how long).
   proc_cpu.py ships beside yggrally (build.sh, build_app.sh).
+- **Present, not yet drawn** (YGG-82): the data for four cockpit states
+  proposed to Josh on 12-18 (crew idle, quiet job, waiting on CI, deaf;
+  mocks in docs/proposals/). The feed carries them so that each is a
+  drawing change alone the day he says yes; nothing reads them today.
+  - `effort.newest_child_ms` and `oldest_child_ms`: when the newest and
+    oldest process under the team's agents started (epoch ms), from
+    proc_cpu's /proc scan on this host. The session's marshal-shim, and
+    what runs under it, is left out. Missing with nothing running, or
+    off this host. A new process within minutes is a quiet job; the
+    newest 15+ min old is a hang.
+  - `effort.bounded`: a `timeout N ...` among them, its limit, when it
+    ends, whether it's still `inside` it, and `what` when it bounds
+    `rally wait-green` or `gh pr checks` (waiting on CI). A team inside
+    a bounded wait isn't stuck; past its end, the stuck rule applies
+    again.
+  - `session.deaf_s`: how long every session of the team has been deaf:
+    connected, not parked in a Marshal wait, and either idle with no wake
+    path (wake "none", or "unreachable", MAR-114) for 10+ min, or
+    declaring busy with no activity for 30+ min (a frozen turn). Seconds
+    since its last activity. An ended session is off the roster, so
+    never deaf.
+  - `deaf`: the deaf sessions on no team in the picture (a1's, holding
+    nothing), longest first, for a line under the watchman disc.
+  - `crew_idle.since_ms`: present while every team in the picture that
+    isn't resting has sessions, none working, no job running, and no
+    urgent operator need, for 10+ min since the newest activity among
+    them, which `since_ms` is. A Marshal wait counts as idle. Missing
+    when it can't be told (no roster read, or no team).
 - `rally stalls` every 60 s, after the state line so that it never
   delays one.
 - Roadmap progress (verified over all stories of each prefix, `-0`

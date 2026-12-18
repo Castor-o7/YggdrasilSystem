@@ -53,6 +53,14 @@ class Fake:
 		with open(os.path.join(d, "cgroup"), "w") as f:
 			f.write("0::%s\n" % cgroup)
 
+	def cmdline(self, pid, *argv):
+		with open(os.path.join(self.proc, str(pid), "cmdline"), "wb") as f:
+			f.write(b"".join(a.encode() + b"\0" for a in argv))
+
+	def boot(self, btime):
+		with open(os.path.join(self.proc, "stat"), "w") as f:
+			f.write("cpu  1 2 3 4\nbtime %d\nprocesses 9\n" % btime)
+
 	def gone(self, pid):
 		d = os.path.join(self.proc, str(pid))
 		for n in os.listdir(d):
@@ -200,6 +208,63 @@ class SamplerTest(unittest.TestCase):
 		self.clock.t += 10
 		self.fake.process(110, 100, "Web Content (x)", ticks=250, cgroup=TMUX)
 		self.assertEqual(self.s.sample({"a": 101})["a"]["cores"], 0.25)
+
+
+class JobsTest(unittest.TestCase):
+	"""YGG-82: when the newest and oldest process under a session's agent
+	started, and whether a `timeout` among them is inside its limit."""
+
+	BOOT = 1_797_000_000   # btime, epoch seconds
+
+	def setUp(self):
+		self.fake = Fake()
+		self.addCleanup(self.fake.dir.cleanup)
+		self.fake.boot(self.BOOT)
+		self.s = proc_cpu.Sampler(proc=self.fake.proc, cgroup=self.fake.cg, clock=Clock(), hz=100)
+		# claude 100 started 50 s after boot; its shim 101, with a waiter under it.
+		self.fake.process(100, 1, "claude", start=5_000)
+		self.fake.process(101, 100, "marshal-shim", start=5_100)
+		self.fake.process(102, 101, "marshal-shim", start=90_000)
+
+	def ms(self, ticks):
+		return self.BOOT * 1000 + ticks * 10
+
+	def test_newest_and_oldest_leave_out_the_shim(self):
+		self.fake.process(110, 100, "bash", start=20_000)
+		self.fake.process(111, 110, "cargo", start=20_050)
+		self.fake.process(112, 111, "test-bin", start=60_000)
+		got = self.s.jobs({"a": 101}, now_ms=self.ms(70_000))["a"]
+		self.assertEqual(got, {"children": 3, "newest_child_ms": self.ms(60_000), "oldest_child_ms": self.ms(20_000)})
+
+	def test_nothing_running(self):
+		self.assertEqual(self.s.jobs({"a": 101}), {"a": {"children": 0}})
+
+	def test_a_timeout_bounding_wait_green(self):
+		self.fake.process(110, 100, "bash", start=20_000)
+		self.fake.process(111, 110, "timeout", start=20_010)
+		self.fake.cmdline(111, "timeout", "560", "rally", "wait-green", "156")
+		self.fake.process(112, 111, "rally", start=20_011)
+		inside = self.s.jobs({"a": 101}, now_ms=self.ms(20_010) + 300_000)["a"]["bounded"]
+		self.assertEqual(inside, {"limit_s": 560.0, "ends_ms": self.ms(20_010) + 560_000, "inside": True,
+			"what": "rally wait-green"})
+		past = self.s.jobs({"a": 101}, now_ms=self.ms(20_010) + 600_000)["a"]["bounded"]
+		self.assertFalse(past["inside"], "a timeout that itself hangs past its limit is outside it")
+
+	def test_no_btime_reads_nothing(self):
+		os.remove(os.path.join(self.fake.proc, "stat"))
+		self.assertEqual(self.s.jobs({"a": 101}), {})
+
+	def test_bounded_parses_timeouts(self):
+		b = proc_cpu.bounded
+		self.assertEqual(b(["/usr/bin/timeout", "-k", "5", "--foreground", "2m", "gh", "pr", "checks", "9", "--watch"], 0, 1000),
+			{"limit_s": 120.0, "ends_ms": 120_000, "inside": True, "what": "gh pr checks"})
+		self.assertEqual(b(["timeout", "--signal=KILL", "1.5h", "cargo", "test"], 0, 0),
+			{"limit_s": 5400.0, "ends_ms": 5_400_000, "inside": True})
+		self.assertEqual(b(["timeout", "60", "/home/x/.local/bin/rally", "wait-green", "1"], 0, 0)["what"], "rally wait-green")
+		self.assertIsNone(b(["timeout", "0", "sleep", "9"], 0, 0), "timeout 0 bounds nothing")
+		self.assertIsNone(b(["timeout", "soon", "sleep"], 0, 0))
+		self.assertIsNone(b(["sleep", "60"], 0, 0))
+		self.assertIsNone(b([], 0, 0))
 
 
 if __name__ == "__main__":

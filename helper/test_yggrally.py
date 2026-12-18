@@ -205,6 +205,79 @@ class StateTests(Fixture):
 		f.tick_side_sources({"roster": True})
 		self.assertTrue(all("effort" not in t for t in f.state(False)["teams"]))
 
+	def test_deaf_rule(self):
+		"""YGG-82: deaf is not waiting and either idle with no wake path for
+		10+ min, or a frozen busy for 30+ min."""
+		now = yggrally.now_ms()
+		deaf = yggrally.Feed._deaf_s
+		def s(wake, activity, quiet_min, **rec):
+			return {"wake": wake, "recorded": dict({"bound_to_connection": True, "waiting": False}, **rec),
+				"declared": {"activity": activity, "last_activity_at": now - quiet_min * 60000}}
+		self.assertEqual(deaf(s("none", "waiting", 500), now), 30000, "fervent-urchin: at its prompt, no wake path")
+		self.assertEqual(deaf(s("unreachable", "idle", 11), now), 660, "its waiter can't reach the daemon (MAR-114)")
+		self.assertIsNone(deaf(s("none", "idle", 9), now), "under 10 min: between a turn and the waiter re-arming")
+		self.assertEqual(deaf(s("busy", "busy", 450), now), 27000, "trusty-ladybug: busy, but silent 7.5 h")
+		self.assertIsNone(deaf(s("busy", "busy", 29), now), "mid-turn")
+		self.assertIsNone(deaf(s("waiting", "idle", 600, waiting=True), now), "parked in a wait: wakeable")
+		self.assertIsNone(deaf(s("none", "idle", 600, waiting=True), now), "recorded waiting wins")
+		self.assertIsNone(deaf(s("none", "idle", 600, bound_to_connection=False), now), "not connected")
+		self.assertIsNone(deaf(s("channel", "idle", 600), now), "a channel wakes it")
+		self.assertIsNone(deaf({"wake": "none", "declared": {}}, now), "no activity time: unknown")
+
+	def test_crew_idle_rule(self):
+		"""YGG-82: every live team quiet 10+ min, no need; since its newest activity."""
+		now = yggrally.now_ms()
+		ci = yggrally.Feed._crew_idle
+		def t(name, last_min, working=0, running=False, resting=False, count=1):
+			return {"name": name, "resting": resting, "running": running,
+				"session": {"count": count, "working": working}, "effort": {"last_activity_ms": now - last_min * 60000}}
+		teams = [t("a", 40), t("b", 12), t("c", 3, resting=True)]
+		self.assertEqual(ci(teams, False, now), {"since_ms": now - 12 * 60000}, "the resting team doesn't count")
+		self.assertIsNone(ci(teams, True, now), "an operator need open")
+		self.assertIsNone(ci([t("a", 40), t("b", 8)], False, now), "under 10 min")
+		self.assertIsNone(ci([t("a", 40), t("b", 30, working=1)], False, now), "someone works")
+		self.assertIsNone(ci([t("a", 40), t("b", 30, running=True)], False, now), "a job runs")
+		self.assertIsNone(ci([t("a", 40), {"name": "b", "resting": False}], False, now), "no roster for one: can't tell")
+		self.assertIsNone(ci([t("a", 40), t("b", 30, count=0)], False, now), "a team with no session")
+		self.assertIsNone(ci([], False, now))
+
+	def test_jobs_deaf_and_crew_idle_in_the_state(self):
+		"""YGG-82: the fields reach the state line; nothing draws them yet."""
+		svc = FakeService(routes())
+		host = __import__("socket").gethostname()
+		now = yggrally.now_ms()
+		def session(nick, sid, wake, activity, quiet_min, machine=host):
+			return {"nickname": nick, "session_id": sid, "wake": wake,
+				"recorded": {"bound_to_connection": True, "waiting": wake == "waiting"},
+				"declared": {"activity": activity, "last_activity_at": now - quiet_min * 60000,
+					"machine": machine, "pid": 4242}}
+		class Sampler:
+			def sample(self, roots):
+				return {}
+			def jobs(self, roots):
+				return {"s1": {"children": 2, "newest_child_ms": now - 60000, "oldest_child_ms": now - 900000,
+					"bounded": {"limit_s": 560.0, "ends_ms": now + 200000, "inside": True, "what": "rally wait-green"}},
+					"s3": {"children": 0}}
+		f = self.feed(svc, self.roster_cmd({"read_at": NOW, "sessions": []}))
+		f.cpu_sampler = Sampler()
+		self.roster_cmd({"read_at": NOW, "sessions": [
+			session("deft-pelican", "s1", "waiting", "idle", 20),
+			session("steely-ridge", "s3", "none", "idle", 45),
+			session("fervent-urchin", "s7", "none", "waiting", 500, machine="a1.local"),
+			session("trusty-ladybug", "s8", "busy", "busy", 450, machine="a1.local"),
+			session("calm-glowworm", "s9", "waiting", "idle", 500)]})
+		f.tick_side_sources({"roster": True})
+		d = f.state(True)
+		teams = {t["name"]: t for t in d["teams"]}
+		e = teams["deft-pelican"]["effort"]
+		self.assertEqual((e["newest_child_ms"], e["oldest_child_ms"], e["bounded"]["what"]),
+			(now - 60000, now - 900000, "rally wait-green"))
+		self.assertNotIn("newest_child_ms", teams["steely-ridge"]["effort"], "nothing running under it")
+		self.assertNotIn("deaf_s", teams["deft-pelican"]["session"], "parked in a wait")
+		self.assertEqual(teams["steely-ridge"]["session"]["deaf_s"], 45 * 60)
+		self.assertEqual(d["deaf"], [{"nickname": "fervent-urchin", "machine": "a1", "deaf_s": 30000},
+			{"nickname": "trusty-ladybug", "machine": "a1", "deaf_s": 27000}], "off the tree, longest first")
+
 	def test_stuck_one_rule(self):
 		now = yggrally.now_ms()
 		st = yggrally.Feed._stuck
