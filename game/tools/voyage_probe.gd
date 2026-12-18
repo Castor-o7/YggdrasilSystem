@@ -55,17 +55,30 @@ func _ready() -> void:
 	_check(v.get("complete", false), "the tally read to the ledger's head")
 	print("  %s: %d stories since record %d, %d done, %d open" % [dump["name"], total, v["since_seq"], done, int(v["open"])])
 
+	# The live rail needs the built helper (helper/build.sh): without it the
+	# source fails and Rally.state keeps the synthetic rally above, so say
+	# that, rather than compare the rail with a leftover (YGG-78).
+	var path := HelperRallySource.helper_path()
+	if not FileAccess.file_exists(path):
+		_check(false, "the rally helper is at %s (run helper/build.sh first)" % path)
+		_finish()
+		return
 	Rally.use_helper()
+	# Wait for the helper's own state, the dump's open rally by name with its
+	# voyage: the synthetic cases leave a rally in Rally.state, and a source
+	# swap doesn't clear it (YGG-78).
 	var waited := 0.0
-	while not Rally.state.get("rally", {}).has("voyage") and waited < 60.0:
+	while not _helpers(dump) and waited < 60.0:
 		await get_tree().create_timer(0.25).timeout
 		waited += 0.25
+	_check(_helpers(dump), "the helper's state came within 60 s (%.2f s)" % waited)
 	var ledger: Node2D = _main.get_node("Hull").ledger
 	var want := _want(dump)
 	var got: String = ledger._voyage()
 	if got != want:          # a record may have landed between the two reads
 		dump = _dump()
 		want = _want(dump)
+		got = ledger._voyage()
 	_check(got == want, "the rail reads %s (want %s)" % [got, want])
 	await _still("live")
 	_finish()
@@ -75,6 +88,14 @@ func _finish() -> void:
 	Rally.stop()
 	print("voyage_probe: %d checks, %d failed" % [_checks, _fails])
 	get_tree().quit(1 if _fails > 0 else 0)
+
+
+## Whether Rally.state holds the helper's own reading of the dump's rally:
+## open, under the dump's name, with its voyage (YGG-78).
+func _helpers(dump: Dictionary) -> bool:
+	var r: Dictionary = Rally.state.get("rally", {})
+	return r.get("open", false) and str(r.get("name", "")) == str(dump.get("name", "")) \
+		and r.get("voyage") is Dictionary
 
 
 ## The rail's text for a --voyage dump.

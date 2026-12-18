@@ -859,7 +859,9 @@ token only once the certificate matches. It never touches the viewer's
   hasn't reached the head. `yggrally --voyage` prints
   the tally with the service's own state of each story beside it;
   tools/voyage_probe checks one by the other on the real ledger and
-  then the rail's text.
+  then the rail's text, once the built helper (helper/build.sh) has
+  given its own reading of that rally; without the helper it says so
+  (YGG-78).
 
 Upstream `marshal-shim` 0.60 has no `roster`, and Rally reads Marshal
 itself (RAL-199) without printing it. Until one of them prints a roster,
