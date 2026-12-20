@@ -66,7 +66,7 @@ func _ready() -> void:
 	_src.seek(10.0)
 	await _seconds(1.0)
 	_check(not (b in hull.stowed) and b.visible, "calm: out of the stow, with the watchman")
-	_check(dial.lamps().size() == 8 and dial.dark().is_empty(), "calm: 8 lamps, all lit (YGG-81: the pin check)")
+	_check(dial.lamps().size() == 9 and dial.dark().is_empty(), "calm: 9 lamps, all lit (YGG-81: the pin check; YGG-83: backups)")
 	_check(_keys().is_empty() and not b.failing, "calm: nothing proposed, no rabbits")
 	var calm_lines: Array = dial.lines(true).map(func(l): return l[0])
 	_check(calm_lines == ["/TMP 4.1 / 16 GB · DISK 53%", "ON WATCH SPARKLING-PRONGHORN"], "calm: the gauges and who's on watch (%s)" % [calm_lines])
@@ -120,12 +120,28 @@ func _ready() -> void:
 		"a dark pin check is proposed, with its problem (%s)" % [pin_keys.keys()])
 	var pin_lines: Array = dial.lines(true).map(func(l): return l[0])
 	_check(pin_lines[0] == "PIN-CHECK · THE RUNNING DAEMON ISN'T THE DEPLOYED BUILD", "its line under the disc (%s)" % [pin_lines])
-	_check(dial.dark().size() == 1 and dial.lamps().size() == 8, "one of eight dark")
+	_check(dial.dark().size() == 1 and dial.lamps().size() == 9, "one of nine dark")
 	await _shot("pin_check")
 
 	_feed({}, 0.2, 0.5)
 	await _frames(4)
 	_check(not _keys().has("lamp:pin-check"), "the pin check lit again: withdrawn")
+	await _seconds(dial.BREATH + 0.3)
+
+	# YGG-83: the backups dark, a stale dump or a failed restore check, raised
+	# the same way: the lamplighter's, with its first problem.
+	_feed({"backups": "stale: the last backup is 27 h old"}, 0.2, 0.5)
+	await _frames(4)
+	var backup_keys := _keys()
+	_check(backup_keys.get("lamp:backups", [0, "", ""])[2] == "stale: the last backup is 27 h old",
+		"dark backups are proposed, with the problem (%s)" % [backup_keys.keys()])
+	var backup_lines: Array = dial.lines(true).map(func(l): return l[0])
+	_check(backup_lines[0] == "BACKUPS · STALE: THE LAST BACKUP IS 27 H OLD", "its line under the disc (%s)" % [backup_lines])
+	_check(dial.dark().size() == 1 and dial.lamps().size() == 9, "one of nine dark")
+	await _shot("backups")
+	_feed({}, 0.2, 0.5)
+	await _frames(4)
+	_check(not _keys().has("lamp:backups"), "the backups lit again: withdrawn")
 	await _seconds(dial.BREATH + 0.3)
 
 
@@ -138,7 +154,7 @@ func _ready() -> void:
 	_check(_keys().has("lamp:quiet"), "the lamplighter quiet is proposed")
 	var stale: Array = dial.lines(false).map(func(l): return l[0])
 	_check(stale[0] == "THE LAMPLIGHTER'S REPORT IS 4 MIN OLD" and stale[1].begins_with("AS OF "), "why, then as of (%s)" % [stale])
-	_check(dial.lamps().size() == 8, "its last lamps are kept, in the ghost register")
+	_check(dial.lamps().size() == 9, "its last lamps are kept, in the ghost register")
 	await _shot("stale")
 
 	Rally.stop()

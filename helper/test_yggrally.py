@@ -908,14 +908,79 @@ esac""")
 		lamp = yggrally.Feed._lamp("pin-check", bad)
 		self.assertEqual(lamp, {"name": "pin-check", "up": False, "reason": "the running daemon isn't the deployed build"})
 
+	def test_backups_lamp(self):
+		"""YGG-83: lit while the dump is under 26 h old and the restore check under
+		7 days 6 h and ok, neither unit failed; dark with the first problem, a
+		missing status included; a check from before RAL-257 lit, as tables only."""
+		d = os.path.join(self.tmp, "db-backups")
+		os.makedirs(d)
+		now = 1_797_758_260_126
+		hour = 3600 * 1000
+		fine = lambda unit: None
+		def lamp(backup=None, restore=None, result=fine):
+			for name, v in (("status.json", backup), ("restore-status.json", restore)):
+				p = os.path.join(d, name)
+				if v is None:
+					if os.path.exists(p):
+						os.remove(p)
+				else:
+					_write(p, v)
+			return self.lh.backups(d, now_ms=now, result=result)
+		dump = {"last_ok": "20261220T081937Z", "at_ms": now - 1 * hour, "rally_expect": "7073:84c7"}
+		proved = {"ok": True, "run": "20261220T081937Z", "checked_at_ms": now - 2 * hour,
+			"rows_match_the_dump": True, "rally": {"replayed_to": {"seq": 7073}}, "marshal": {"daemon_started": True}}
+		lit = lamp(dump, proved)
+		self.assertTrue(lit["up"], lit)
+		self.assertEqual(lit["restore"]["proven"], ["rows_match_the_dump", "rally", "marshal"])
+		self.assertEqual(lit["backup"]["rally_expect"], "7073:84c7")
+		old_kind = lamp(dump, {"run": "20261220T081937Z", "checked_at_ms": now - 2 * hour, "rows": {"rally.rally_events": 7073}})
+		self.assertTrue(old_kind["up"], "a check from before RAL-257 still lights it")
+		self.assertEqual(old_kind["restore"]["proven"], ["tables only"])
+		stale = lamp(dict(dump, at_ms=now - 27 * hour), proved)
+		self.assertEqual((stale["up"], stale["reason"]), (False, "stale: the last backup is 27 h old"))
+		self.assertTrue(lamp(dict(dump, at_ms=now - 25 * hour), proved)["up"], "within a day and two hours")
+		failed = lamp(dump, {"ok": False, "run": "20261220T081937Z", "checked_at_ms": now - hour,
+			"failed": "rally: rally check failed on the restored ledger", "last_ok": proved})
+		self.assertEqual((failed["up"], failed["reason"]),
+			(False, "the restore check failed: rally: rally check failed on the restored ledger"))
+		weekly = lamp(dump, dict(proved, checked_at_ms=now - (7 * 24 + 7) * hour))
+		self.assertEqual(weekly["reason"], "stale: the last restore check is 7 days old")
+		self.assertTrue(lamp(dump, dict(proved, checked_at_ms=now - (7 * 24 + 5) * hour))["up"], "within a week and six hours")
+		unit = lamp(dump, proved, result=lambda u: "%s's last run failed (exit-code)" % u if u == "db-backup.service" else None)
+		self.assertEqual(unit["reason"], "db-backup.service's last run failed (exit-code)",
+			"a failed dump keeps its last good status, so the unit says it at once")
+		none = lamp(None, None)
+		self.assertEqual((none["up"], none["reason"]), (False, "stale: no backup has run"))
+		self.assertEqual(none["problems"], ["stale: no backup has run", "stale: no restore check has run"])
+		with open(os.path.join(d, "status.json"), "w") as f:
+			f.write("{not json")
+		self.assertEqual(self.lh.backups(d, now_ms=now, result=fine)["reason"], "no backup status (unreadable)")
+		# Through yggrally: a lamp named backups, with its reason.
+		self.assertEqual(yggrally.Feed._lamp("backups", stale),
+			{"name": "backups", "up": False, "reason": "stale: the last backup is 27 h old"})
+
+	def test_last_result_reads_the_user_unit(self):
+		self.fake_systemctl("""case "$*" in
+*db-backup*) printf 'LoadState=loaded\\nResult=exit-code\\n';;
+*restore-check*) printf 'LoadState=loaded\\nResult=success\\n';;
+*) printf 'LoadState=not-found\\n';;
+esac""")
+		self.assertEqual(self.lh._last_result("db-backup.service"), "db-backup.service's last run failed (exit-code)")
+		self.assertIsNone(self.lh._last_result("restore-check.service"))
+		self.assertEqual(self.lh._last_result("nope.service"), "nope.service isn't installed")
+
 	def test_once_writes_atomically_and_yggrally_reads_it(self):
 		self.fake_systemctl("printf 'LoadState=loaded\\nActiveState=active\\nSubState=running\\n'")
 		out = os.path.join(self.tmp, "state", "health.json")
 		pin = os.path.join(self.tmp, "pin-status.json")
 		with open(pin, "w") as f:
 			json.dump({"at_ms": int(time.time() * 1000), "ok": True, "problems": [], "behind": []}, f)
+		backups = os.path.join(self.tmp, "db-backups")
+		os.makedirs(backups)
+		_write(os.path.join(backups, "status.json"), {"last_ok": "x", "at_ms": int(time.time() * 1000)})
+		_write(os.path.join(backups, "restore-status.json"), {"ok": True, "run": "x", "checked_at_ms": int(time.time() * 1000)})
 		self.assertEqual(self.lh.main(["--once", "--out", out, "--on-watch", "lamp", "--every", "45",
-			"--pin-status", pin]), 0)
+			"--pin-status", pin, "--backups", backups]), 0)
 		self.assertEqual(os.listdir(os.path.dirname(out)), ["health.json"], "no temporary left behind")
 		with open(out) as f:
 			d = json.load(f)
@@ -925,8 +990,8 @@ esac""")
 		f = yggrally.Feed(dict(yggrally.parse_args([]), lamplighter=out))
 		lamp = f._lamplighter()
 		self.assertTrue(lamp["up"])
-		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 3, "the units, digest, viewer and pin-check")
-		self.assertEqual(lamp["daemons"][-1], {"name": "pin-check", "up": True})
+		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 4, "the units, digest, viewer, pin-check and backups")
+		self.assertEqual(lamp["daemons"][-2:], [{"name": "pin-check", "up": True}, {"name": "backups", "up": True}])
 		self.assertEqual(self.lh.main(["--bogus"]), 2)
 
 

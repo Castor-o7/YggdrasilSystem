@@ -403,7 +403,7 @@ func state_at(t: float) -> Dictionary:
 		{"name": "rally", "up": _service_up(t)}, {"name": "marshal", "up": _daemon_up(t)},
 		{"name": "marshal-postgres", "up": true}, {"name": "ci-local", "up": true},
 		{"name": "nerviewer", "up": true}, {"name": "digest", "up": true}, {"name": "viewer", "up": true},
-		{"name": "pin-check", "up": true}]
+		{"name": "pin-check", "up": true}, {"name": "backups", "up": true}]
 	for l in lamps:
 		if not l["up"]:
 			l["reason"] = "%s is inactive/dead" % l["name"]

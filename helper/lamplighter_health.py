@@ -13,7 +13,7 @@
 # lamplighter's list (sparkling-pronghorn, 2026-12-15).
 #
 #   lamplighter_health.py [--once | --every 60] [--out PATH] [--on-watch NAME]
-#                         [--pin-status PATH]
+#                         [--pin-status PATH] [--backups DIR]
 #
 # The report, written atomically (a sibling file, then a rename):
 #   {"at": ms, "interval": s, "host", "on_watch", "reporter": {"commit"?, "sha256"},
@@ -21,6 +21,7 @@
 #    "digest": {"up", "pid"?, "reason"?},
 #    "viewer": {"up", "address", "reason"?},
 #    "pin-check": {"up", "at_ms"?, "stale"?, "path"?, "reason"?, "behind"?, "behind_overdue"?, "notes"?},
+#    "backups": {"up", "reason"?, "backup": {...}, "restore": {...}},
 #    "tmp": {"used", "total"}, "root": {"used", "total"}}
 # A unit is up while its ActiveState is active; anything else, a unit that
 # can't be read included, is reported down with its state as the reason,
@@ -37,6 +38,17 @@
 # ("behind") don't darken it: the check's own `ok` is false for them, so this
 # goes by `problems`, and passes `behind`, `behind_overdue` and `notes` here
 # for the lamplighter alone.
+
+# `backups` (YGG-83) is Murph's nightly database dump and its weekly restore
+# check (Rally RAL-217, RAL-257: scripts/murph/db-backup.sh and
+# restore-check.sh), read from their status files in ~/.local/state/db-backups
+# and their units' last result, never written. One lamp for both: lit while
+# the last dump is under 26 hours old, the last restore check under 7 days and
+# 6 hours old and ok, and neither unit's last run failed; dark with the first
+# problem as the reason otherwise, a missing status file included. db-backup
+# keeps its last good status when it fails, so its unit's result is what says
+# so at once. A restore check from before RAL-257 proved only that the tables
+# came back: still lit, with `proven` saying "tables only" for the lamplighter.
 
 import hashlib
 import json
@@ -60,6 +72,9 @@ UNITS = [
 VIEWER = ("127.0.0.1", 7300)
 PIN_STATUS = os.path.expanduser("~/.local/state/marshal-pin-check/status.json")
 PIN_STALE_MS = 30 * 60 * 1000   # two of the check's 15-minute runs
+BACKUPS = os.path.expanduser("~/.local/state/db-backups")
+BACKUP_STALE_MS = 26 * 3600 * 1000           # a daily run, and two hours' grace
+RESTORE_STALE_MS = (7 * 24 + 6) * 3600 * 1000  # a weekly run, and six hours' grace
 
 
 def unit(name, unit_name, scope):
@@ -131,6 +146,83 @@ def pin(path=PIN_STATUS, now_ms=None):
 	return out
 
 
+def _last_result(unit_name):
+	"""A user unit's last result, when it isn't success: `failed (exit-code)`, or None."""
+	try:
+		out = subprocess.run(["systemctl", "--user", "show", unit_name, "-p", "LoadState,Result"],
+			capture_output=True, text=True, timeout=10)
+	except (FileNotFoundError, subprocess.TimeoutExpired):
+		return None
+	props = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
+	if props.get("LoadState") == "not-found":
+		return "%s isn't installed" % unit_name
+	result = props.get("Result", "success")
+	return None if result in ("", "success") else "%s's last run failed (%s)" % (unit_name, result)
+
+
+def _read(path):
+	try:
+		with open(path) as f:
+			d = json.load(f)
+	except FileNotFoundError:
+		return None, "missing"
+	except (OSError, ValueError):
+		return None, "unreadable"
+	return (d, None) if isinstance(d, dict) else (None, "unreadable")
+
+
+def _age(ms):
+	hours = ms // 3600000
+	return "%d h" % hours if hours < 48 else "%d days" % (hours // 24)
+
+
+def backups(directory=BACKUPS, now_ms=None, result=_last_result):
+	"""The nightly dump and the weekly restore check (YGG-83), as one lamp."""
+	now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+	problems = []
+	backup, why = _read(os.path.join(directory, "status.json"))
+	b = {}
+	if backup is None:
+		problems.append("no backup status (%s)" % why if why == "unreadable" else "stale: no backup has run")
+	elif not isinstance(backup.get("at_ms"), int):
+		problems.append("the backup status can't be read")
+	else:
+		b = {"last_ok": str(backup.get("last_ok", "")), "at_ms": backup["at_ms"]}
+		if backup.get("rally_expect"):
+			b["rally_expect"] = str(backup["rally_expect"])
+		age = now_ms - backup["at_ms"]
+		if age > BACKUP_STALE_MS:
+			problems.append("stale: the last backup is %s old" % _age(age))
+	failed = result("db-backup.service")
+	if failed:
+		problems.insert(0, failed)
+	restore, why = _read(os.path.join(directory, "restore-status.json"))
+	r = {}
+	if restore is None:
+		problems.append("no restore check status (%s)" % why if why == "unreadable" else "stale: no restore check has run")
+	elif not isinstance(restore.get("checked_at_ms"), int):
+		problems.append("the restore check's status can't be read")
+	else:
+		r = {"run": str(restore.get("run") or ""), "checked_at_ms": restore["checked_at_ms"],
+			"ok": restore.get("ok", True) is True}
+		# What it proved, for the lamplighter: RAL-257's proofs, or the tables alone before them.
+		r["proven"] = [k for k in ("rows_match_the_dump", "rally", "marshal") if restore.get(k)] or ["tables only"]
+		if not r["ok"]:
+			r["failed"] = str(restore.get("failed", ""))
+			problems.insert(0, "the restore check failed: %s" % r["failed"])
+		age = now_ms - restore["checked_at_ms"]
+		if age > RESTORE_STALE_MS:
+			problems.append("stale: the last restore check is %s old" % _age(age))
+	failed = result("restore-check.service")
+	if failed:
+		problems.insert(0, failed)
+	out = {"up": not problems, "backup": b, "restore": r}
+	if problems:
+		out["reason"] = problems[0]
+		out["problems"] = problems
+	return out
+
+
 def reporter():
 	"""Which script this is: its commit when run from a checkout, and its hash."""
 	here = os.path.abspath(__file__)
@@ -170,7 +262,7 @@ def usage(path):
 
 
 def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIEWER, me=None,
-		pin_status=PIN_STATUS):
+		pin_status=PIN_STATUS, backups_dir=BACKUPS):
 	return {
 		"at": int(time.time() * 1000), "interval": interval,
 		"host": socket.gethostname(), "on_watch": on_watch,
@@ -179,6 +271,7 @@ def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIE
 		"digest": digest(digest_pid),
 		"viewer": viewer(viewer_at),
 		"pin-check": pin(pin_status),
+		"backups": backups(backups_dir),
 		"tmp": usage("/tmp"), "root": usage("/"),
 	}
 
@@ -194,7 +287,7 @@ def write(path, value):
 
 def main(argv):
 	every, once, out, on_watch = 60.0, False, OUT, os.environ.get("LAMPLIGHTER_NAME", "")
-	pin_status = PIN_STATUS
+	pin_status, backups_dir = PIN_STATUS, BACKUPS
 	i = 0
 	while i < len(argv):
 		a = argv[i]
@@ -208,6 +301,8 @@ def main(argv):
 			on_watch = argv[i + 1]; i += 1
 		elif a == "--pin-status" and i + 1 < len(argv):
 			pin_status = argv[i + 1]; i += 1
+		elif a == "--backups" and i + 1 < len(argv):
+			backups_dir = argv[i + 1]; i += 1
 		else:
 			sys.stderr.write("lamplighter_health: unknown argument %s\n" % a)
 			return 2
@@ -215,7 +310,7 @@ def main(argv):
 	signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 	me = reporter()
 	while True:
-		write(out, report(every, on_watch, me=me, pin_status=pin_status))
+		write(out, report(every, on_watch, me=me, pin_status=pin_status, backups_dir=backups_dir))
 		if once:
 			return 0
 		time.sleep(every)
