@@ -278,6 +278,88 @@ class StateTests(Fixture):
 		self.assertEqual(d["deaf"], [{"nickname": "fervent-urchin", "machine": "a1", "deaf_s": 30000},
 			{"nickname": "trusty-ladybug", "machine": "a1", "deaf_s": 27000}], "off the tree, longest first")
 
+	def test_usage_limited_rule(self):
+		"""MAR-165: a row parked on its usage limit reads limited with what the
+		daemon knows; an older daemon's row reads as before; limited isn't deaf."""
+		now = yggrally.now_ms()
+		lim = yggrally.Feed._limited
+		def s(wake, usage=None, **extra):
+			rec = {"bound_to_connection": True, "waiting": False}
+			if usage is not None:
+				rec["usage_limited"] = usage
+			return dict({"wake": wake, "recorded": rec,
+				"declared": {"activity": "waiting", "last_activity_at": now - 600 * 60000}}, **extra)
+		self.assertEqual(lim(s("limited", {"since": now - 3600000, "until": now + 7200000})),
+			{"since_ms": now - 3600000, "until_ms": now + 7200000})
+		self.assertEqual(lim(s("limited", {"since": now - 3600000, "until": None})), {"since_ms": now - 3600000},
+			"a reset the daemon doesn't know is left out, never guessed")
+		self.assertEqual(lim(s("limited")), {}, "wake alone says limited, with no times")
+		self.assertIsNone(lim(s("none")), "a daemon from before MAR-165: no field, no wake 'limited'")
+		self.assertIsNone(lim(s("none", None)), "usage_limited null: not limited")
+		self.assertIsNone(lim("not a row"))
+		deaf = yggrally.Feed._deaf_s
+		self.assertIsNone(deaf(s("limited", {"since": now - 3600000, "until": None}), now),
+			"parked on its limit: known why it's quiet")
+		self.assertEqual(deaf(s("none"), now), 36000, "the same row from an older daemon is deaf, as before")
+
+	def test_usage_limited_in_the_state(self):
+		"""MAR-165: each team's limit reaches the state line, and the summary says
+		when every team is limited, with the earliest reset; nothing draws it."""
+		svc = FakeService(routes())
+		host = __import__("socket").gethostname()
+		now = yggrally.now_ms()
+		def session(nick, sid, wake, usage="absent", machine=host):
+			rec = {"bound_to_connection": True, "waiting": False}
+			if usage != "absent":
+				rec["usage_limited"] = usage
+			return {"nickname": nick, "session_id": sid, "wake": wake, "recorded": rec,
+				"declared": {"activity": "waiting", "last_activity_at": now - 120 * 60000,
+					"machine": machine, "pid": 4242}}
+		f = self.feed(svc, self.roster_cmd({"read_at": NOW, "sessions": []}))
+		def state(sessions):
+			self.roster_cmd({"read_at": NOW, "sessions": sessions})
+			f.tick_side_sources({"roster": True})
+			d = f.state(True)
+			return d, {t["name"]: t for t in d["teams"]}
+
+		# Every live team limited: deft-pelican (claimed) and balmy-earwig (claimed);
+		# steely-ridge is resting and doesn't count.
+		d, teams = state([
+			session("deft-pelican", "s1", "limited", {"since": now - 3600000, "until": now + 7200000}),
+			session("balmy-earwig", "s2", "limited", {"since": now - 1800000, "until": now + 3600000}),
+			session("steely-ridge", "s3", "none"),
+			session("fervent-urchin", "s7", "limited", {"since": now - 3600000, "until": None}, machine="a1.local")])
+		self.assertEqual(teams["deft-pelican"]["session"]["usage_limited"],
+			{"since_ms": now - 3600000, "until_ms": now + 7200000})
+		self.assertEqual(teams["deft-pelican"]["session"]["wake"], "limited")
+		self.assertNotIn("stuck_since_ms", teams["deft-pelican"]["effort"], "a limited team can't run: not stuck")
+		self.assertNotIn("deaf_s", teams["deft-pelican"]["session"])
+		self.assertNotIn("usage_limited", teams["steely-ridge"]["session"])
+		self.assertEqual(d["usage_limited"], {"teams": ["balmy-earwig", "deft-pelican"], "all": True,
+			"until_ms": now + 3600000}, "the earliest reset among them")
+		self.assertNotIn("deaf", d, "a1's limited session is off the tree and not deaf")
+
+		# One live team still able to run: the summary names the limited one, not all.
+		d, teams = state([
+			session("deft-pelican", "s1", "limited", {"since": now - 3600000, "until": None}),
+			session("balmy-earwig", "s2", "waiting")])
+		self.assertEqual(d["usage_limited"], {"teams": ["deft-pelican"], "all": False},
+			"no reset known: until_ms left out")
+		self.assertEqual(teams["deft-pelican"]["session"]["usage_limited"], {"since_ms": now - 3600000})
+
+		# A team with two sessions is limited only while both are.
+		d, teams = state([
+			session("deft-pelican", "s1", "limited", {"since": now - 3600000, "until": now + 7200000}),
+			session("deft-pelican", "s1b", "waiting")])
+		self.assertNotIn("usage_limited", teams["deft-pelican"]["session"])
+		self.assertNotIn("usage_limited", d)
+
+		# A daemon from before MAR-165: the same roster without the field reads as before.
+		d, teams = state([session("deft-pelican", "s1", "none"), session("balmy-earwig", "s2", "waiting")])
+		self.assertNotIn("usage_limited", d)
+		for t in teams.values():
+			self.assertNotIn("usage_limited", t.get("session", {}))
+
 	def test_stuck_one_rule(self):
 		now = yggrally.now_ms()
 		st = yggrally.Feed._stuck

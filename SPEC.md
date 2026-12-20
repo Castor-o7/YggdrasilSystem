@@ -895,6 +895,22 @@ token only once the certificate matches. It never touches the viewer's
     urgent operator need, for 10+ min since the newest activity among
     them, which `since_ms` is. A Marshal wait counts as idle. Missing
     when it can't be told (no roster read, or no team).
+- **Present, not yet drawn** (YGG-84): Marshal MAR-165's usage limit.
+  A session whose last turn ended on its usage limit, and that hasn't
+  run since, has wake "limited" and `recorded.usage_limited` {`since`,
+  `until`} on the roster (`until` is the reset, null when unknown). A
+  daemon from before MAR-165 says neither, and the feed reads as before.
+  How it's drawn is Josh's: see docs/proposals/usage-limited.md.
+  - `session.usage_limited` {`since_ms`, `until_ms`}: while every
+    session of the team is limited; the earliest of each that's known,
+    either left out when none is. A limited session isn't deaf, and a
+    limited team isn't stuck: it can't run until the reset or a
+    keypress.
+  - `usage_limited` {`teams`, `all`, `until_ms`}: while any team in the
+    picture is limited. `teams` names them; `all` is true when every team
+    that isn't resting and has a session on the roster is limited (the
+    answer to "why is nothing moving"); `until_ms` is the earliest
+    known reset among them, left out when none is known.
 - `rally stalls` every 60 s, after the state line so that it never
   delays one.
 - Roadmap progress (verified over all stories of each prefix, `-0`

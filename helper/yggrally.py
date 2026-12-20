@@ -514,6 +514,9 @@ class Feed:
 		d = s.get("declared") or {}
 		if rec.get("waiting") or s.get("wake") == "waiting" or rec.get("bound_to_connection") is False:
 			return None
+		# Parked on its usage limit (MAR-165): known why it's quiet, so not deaf.
+		if Feed._limited(s) is not None:
+			return None
 		last = d.get("last_activity_at")
 		if not isinstance(last, (int, float)) or last <= 0:
 			return None
@@ -524,6 +527,44 @@ class Feed:
 		if s.get("wake") in ("none", "unreachable") and quiet >= DEAF_IDLE_MS:
 			return quiet // 1000
 		return None
+
+	@staticmethod
+	def _limited(s):
+		"""MAR-165, not drawn yet: {"since_ms", "until_ms"} while roster row
+		`s` is parked on its usage limit (its last turn ended on the limit and
+		it hasn't run since; `recorded.usage_limited`, wake "limited"), with
+		either time left out when the daemon doesn't know it; None otherwise.
+		A daemon from before MAR-165 says neither, so nothing reads limited."""
+		if not isinstance(s, dict):
+			return None
+		u = (s.get("recorded") or {}).get("usage_limited")
+		if not isinstance(u, dict) and s.get("wake") != "limited":
+			return None
+		out = {}
+		for key, field in (("since", "since_ms"), ("until", "until_ms")):
+			v = u.get(key) if isinstance(u, dict) else None
+			if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+				out[field] = int(v)
+		return out
+
+	@staticmethod
+	def _usage_limited(teams):
+		"""MAR-165, not drawn yet: {"teams", "all", "until_ms"} while any team
+		in the picture is limited, for "why is nothing moving". `all` is true
+		when every team that isn't resting and has a session on the roster is
+		limited; `until_ms` is the earliest reset among the limited teams that
+		know theirs, left out when none does. None when no team is limited."""
+		limited = [t for t in teams if "usage_limited" in (t.get("session") or {})]
+		if not limited:
+			return None
+		live = [t for t in teams if not t.get("resting") and (t.get("session") or {}).get("count")]
+		out = {"teams": sorted(t["name"] for t in limited),
+			"all": bool(live) and all("usage_limited" in t["session"] for t in live)}
+		untils = [t["session"]["usage_limited"]["until_ms"] for t in limited
+			if "until_ms" in t["session"]["usage_limited"]]
+		if untils:
+			out["until_ms"] = min(untils)
+		return out
 
 	def _deaf_off_tree(self, names, now):
 		"""YGG-82, not drawn yet: the deaf sessions on no team in the picture
@@ -792,6 +833,11 @@ class Feed:
 			idle = self._crew_idle(line["teams"], need, now)
 			if idle:
 				line["crew_idle"] = idle
+			# MAR-165, not drawn yet: which teams are parked on their usage
+			# limit, whether that's all of them, and the earliest reset.
+			limited = self._usage_limited(line["teams"])
+			if limited:
+				line["usage_limited"] = limited
 			self._need(need)
 		except Down as e:
 			self.lost()
@@ -971,11 +1017,23 @@ class Feed:
 				# A team is working while a session declares anything but idle
 				# (docs/stalls.md, rally's own rule).
 				t["running"] = bool(working)
+				# MAR-165, not drawn yet: limited while every session of it is
+				# parked on its usage limit; the earliest start and reset known.
+				lims = [self._limited(s) for s in mine]
+				limited = bool(mine) and all(l is not None for l in lims)
+				if limited:
+					u = {}
+					for field in ("since_ms", "until_ms"):
+						known = [l[field] for l in lims if field in l]
+						if known:
+							u[field] = min(known)
+					t["session"]["usage_limited"] = u
 				if mine:
 					t["effort"] = self._effort(name, mine)
 					# A session parked in a Marshal wait (recorded.waiting, wake
-					# "waiting") is waiting on someone, not stuck (YGG-73).
-					waiting = any(bool((s.get("recorded") or {}).get("waiting")) or s.get("wake") == "waiting"
+					# "waiting") is waiting on someone, not stuck (YGG-73). Nor is a
+					# team parked on its usage limit (MAR-165): it can't run.
+					waiting = limited or any(bool((s.get("recorded") or {}).get("waiting")) or s.get("wake") == "waiting"
 						for s in mine)
 					stuck = self._stuck(t["effort"], bool(c), t["resting"], now_ms(), waiting)
 					if stuck is not None:
