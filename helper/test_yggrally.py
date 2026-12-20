@@ -1046,11 +1046,11 @@ esac""")
 			{"what": "rally.second_copy", "why": "RALLY_BACKUP_DIR is empty: nothing ties the dump to the live ledger"}])
 		noted = lamp(dump, left_out)
 		self.assertTrue(noted["up"], noted)
-		self.assertEqual(noted["note"], "skipped on purpose: marshal, ledger's second copy")
+		self.assertEqual(noted["note"], "partial")
 		self.assertEqual(noted["restore"]["skipped"], ["marshal: MARSHAL_DB=none",
 			"rally.second_copy: RALLY_BACKUP_DIR is empty: nothing ties the dump to the live ledger"])
 		self.assertEqual(yggrally.Feed._lamp("backups", noted),
-			{"name": "backups", "up": True, "note": "skipped on purpose: marshal, ledger's second copy"})
+			{"name": "backups", "up": True, "note": "partial"})
 		self.assertNotIn("note", lit, "nothing left out, no note")
 		# Left out but failing for another reason: dark, and the note gives way to the reason.
 		dark = lamp(dict(dump, at_ms=now - 27 * hour), left_out)

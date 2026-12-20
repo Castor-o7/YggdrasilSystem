@@ -803,13 +803,16 @@ yggrally reads that file (or `--lamplighter FILE`) into the state line's
 is `up: false`, "the lamplighter's report is N min old". A lamplighter
 gone quiet is a stall in its own right, so the disc says so.
 
-A lit lamp can carry a `note` (YGG-85): the backups lamp's, when the
-restore check left a proof out on purpose (RAL-257's `skipped`), reads
-"skipped on purpose: marshal, ledger's second copy", naming each one left
-out. The disc says it in words, one line per noted lamp after the dark
-ones, such as "BACKUPS · SKIPPED ON PURPOSE: MARSHAL, LEDGER'S SECOND
-COPY". It raises nothing in the Register. A proof left out by no one's
-choice fails the restore check, so its lamp is dark like any failure.
+A lit lamp can carry a one-word `note` (YGG-85). The backups lamp's is
+"partial" when the restore check left a proof out on purpose (RAL-257's
+`skipped`); which proofs, and why, stay in the report's `restore.skipped`
+for a hover or the lamplighter to read. The disc gives it one line per
+noted lamp, after the dark ones: "BACKUPS · PARTIAL". It raises nothing
+in the Register. With production defaults nothing is skipped, so the line
+shows only when someone has set a proof to `none` (EXPECT_LEDGER=none,
+MARSHAL_DB=none) or emptied RALLY_BACKUP_DIR. A proof left out by no
+one's choice fails the restore check, so its lamp is dark like any
+failure.
 
 **Events and the backlog** (YGG-13):
 - `rally_opened` and `rally_closed` come from `open_rally` and

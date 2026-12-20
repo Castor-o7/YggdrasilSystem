@@ -146,10 +146,10 @@ func _ready() -> void:
 
 	# YGG-85: a proof the restore check left out on purpose: lit, said in words
 	# under the disc, nothing raised.
-	_feed({}, 0.2, 0.5, {"backups": "skipped on purpose: marshal, ledger's second copy"})
+	_feed({}, 0.2, 0.5, {"backups": "partial"})
 	await _frames(4)
 	var noted_lines: Array = dial.lines(true).map(func(l): return l[0])
-	_check(noted_lines[0] == "BACKUPS · SKIPPED ON PURPOSE: MARSHAL, LEDGER'S SECOND COPY", "its note under the disc (%s)" % [noted_lines])
+	_check(noted_lines[0] == "BACKUPS · PARTIAL", "its note under the disc (%s)" % [noted_lines])
 	_check(dial.dark().is_empty() and dial.noted().size() == 1, "lit, with one note")
 	_check(not _keys().has("lamp:backups"), "a note raises nothing")
 	await _shot("backups-noted")
