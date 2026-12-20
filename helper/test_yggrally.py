@@ -1040,6 +1040,26 @@ esac""")
 		# Through yggrally: a lamp named backups, with its reason.
 		self.assertEqual(yggrally.Feed._lamp("backups", stale),
 			{"name": "backups", "up": False, "reason": "stale: the last backup is 27 h old"})
+		# YGG-85: a proof left out on purpose keeps it lit, with a note and each one's why.
+		left_out = dict(proved, marshal=None, proven=["rows", "rally"], skipped=[
+			{"what": "marshal", "why": "MARSHAL_DB=none"},
+			{"what": "rally.second_copy", "why": "RALLY_BACKUP_DIR is empty: nothing ties the dump to the live ledger"}])
+		noted = lamp(dump, left_out)
+		self.assertTrue(noted["up"], noted)
+		self.assertEqual(noted["note"], "skipped on purpose: marshal, ledger's second copy")
+		self.assertEqual(noted["restore"]["skipped"], ["marshal: MARSHAL_DB=none",
+			"rally.second_copy: RALLY_BACKUP_DIR is empty: nothing ties the dump to the live ledger"])
+		self.assertEqual(yggrally.Feed._lamp("backups", noted),
+			{"name": "backups", "up": True, "note": "skipped on purpose: marshal, ledger's second copy"})
+		self.assertNotIn("note", lit, "nothing left out, no note")
+		# Left out but failing for another reason: dark, and the note gives way to the reason.
+		dark = lamp(dict(dump, at_ms=now - 27 * hour), left_out)
+		self.assertEqual((dark["up"], "note" in dark), (False, False))
+		self.assertEqual(yggrally.Feed._lamp("backups", dark)["reason"], "stale: the last backup is 27 h old")
+		# A proof left out unasked fails the check (RAL-257): dark, as any failure.
+		unasked = lamp(dump, {"ok": False, "run": "x", "checked_at_ms": now - hour,
+			"failed": "20261220T081937Z: no dump is named marshal_061 (dumps: rally marshal_060), so Marshal's proof didn't run"})
+		self.assertFalse(unasked["up"])
 
 	def test_last_result_reads_the_user_unit(self):
 		self.fake_systemctl("""case "$*" in

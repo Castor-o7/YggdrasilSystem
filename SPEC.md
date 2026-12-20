@@ -750,7 +750,7 @@ text.
      "crew_idle"?:{"since_ms"},                                    # YGG-82, not drawn yet
      "marshal":{"up":true, "sessions", "read_at_ms"} | {"up":false, "reason", "since_ms", "no_reader"?},
      "lamplighter":{"up", "reason"?, "read_at_ms", "interval", "on_watch", "reporter":{"commit"?, "sha256"},
-                    "daemons":[{"name", "up", "reason"?}], "lit",
+                    "daemons":[{"name", "up", "reason"?, "note"?}], "lit",
                     "tmp":{"used", "total", "used_frac"}, "disk":{"used", "total", "used_frac"}}}
     {"kind":"records", "after":N, "records":[{"seq", "at_ms", "change", "story", "team", "commit"?}]}
     {"kind":"events", "events":[{"kind":"rally_opened"|"rally_closed"|"landed"|"need_set"|"need_cleared", "seq", ...}]}
@@ -802,6 +802,14 @@ yggrally reads that file (or `--lamplighter FILE`) into the state line's
 `lit` counting those up. A report older than three of its own intervals
 is `up: false`, "the lamplighter's report is N min old". A lamplighter
 gone quiet is a stall in its own right, so the disc says so.
+
+A lit lamp can carry a `note` (YGG-85): the backups lamp's, when the
+restore check left a proof out on purpose (RAL-257's `skipped`), reads
+"skipped on purpose: marshal, ledger's second copy", naming each one left
+out. The disc says it in words, one line per noted lamp after the dark
+ones, such as "BACKUPS · SKIPPED ON PURPOSE: MARSHAL, LEDGER'S SECOND
+COPY". It raises nothing in the Register. A proof left out by no one's
+choice fails the restore check, so its lamp is dark like any failure.
 
 **Events and the backlog** (YGG-13):
 - `rally_opened` and `rally_closed` come from `open_rally` and

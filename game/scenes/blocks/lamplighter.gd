@@ -111,6 +111,11 @@ static func dark() -> Array:
 	return lamps().filter(func(l): return not bool(l.get("up", false)))
 
 
+## Lit lamps with something to say (YGG-85).
+static func noted() -> Array:
+	return lamps().filter(func(l): return bool(l.get("up", false)) and str(l.get("note", "")) != "")
+
+
 static func frac(which: String) -> float:
 	var g: Dictionary = report().get(which, {})
 	if g.has("used_frac"):
@@ -284,6 +289,10 @@ func lines(live: bool) -> Array:
 	else:
 		for l in dark():
 			out.append(["%s · %s" % [str(l.get("name", "?")).to_upper(), short_reason(l).to_upper()], dim])
+		# YGG-85: a lit lamp with a note, such as the backups' proof left out on
+		# purpose, says it in words, after the dark ones. Nothing is raised.
+		for l in noted():
+			out.append(["%s · %s" % [str(l.get("name", "?")).to_upper(), str(l["note"]).to_upper()], dim])
 		out.append([gauges(), dim])
 	var who := str(report().get("on_watch", ""))
 	if who != "":

@@ -1114,6 +1114,9 @@ class Feed:
 		lamp = {"name": str(name), "up": bool(u.get("up", False))}
 		if not lamp["up"] and u.get("reason"):
 			lamp["reason"] = str(u["reason"])
+		# YGG-85: a lit lamp with something to say, such as a proof left out on purpose.
+		if lamp["up"] and u.get("note"):
+			lamp["note"] = str(u["note"])
 		return lamp
 
 
