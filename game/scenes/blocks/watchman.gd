@@ -67,6 +67,8 @@ func _on_rally() -> void:
 	# Failing only past two of the service's intervals: a blip shows nothing.
 	var failing := active() and Rally.failing("service")
 	_ghost = failing
+	if block != null:
+		block.state = Rally.caretaker_state(OWNER) if active() else ""
 	if block != null and block.failing != failing:
 		block.failing = failing
 	queue_redraw()
