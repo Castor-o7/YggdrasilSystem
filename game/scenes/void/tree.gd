@@ -117,6 +117,20 @@ var _variant := OS.get_environment("YGG_SAP_VARIANT").to_upper()
 const VARIANT_HEAT := 0.25
 
 
+## How a "needs input" branch is drawn, for Josh to pick (12-21, not for
+## main): "" still and unlit as #5 has it; 1 the bud alone pulses slowly
+## in caution amber; 2 a gold crest rises to the tip and is held there;
+## 3 the whole hairline breathes slowly in caution amber.
+var _ask_variant := OS.get_environment("YGG_ASK_VARIANT")
+const ASK_RISE := 3.0       # 2: seconds for the crest to rise to the tip
+const ASK_PULSE := 2.8      # 1: seconds a bud pulse takes
+var _asks_layer: Node2D
+
+
+func _asks(app) -> bool:
+	return _rally and app != null and str(app.get("state")) == "needs input"
+
+
 func _active_heat() -> float:
 	return VARIANT_HEAT if _variant in ["B", "C"] else ACTIVE_HEAT
 const STUCK_AFTER := 300.0
@@ -196,6 +210,7 @@ class Branch:
 	var glow := 0.0
 	var rate := 0.0
 	var cool := 0.0
+	var ask_k := 0.0               # needs input, eased in over ASK_RISE (the variants)
 	var flip_shown := false        # the side it stands on now
 	var nudge := Vector2.ZERO      # its nudge, eased
 
@@ -236,6 +251,12 @@ func _ready() -> void:
 	_cores.name = "Cores"
 	_cores.draw.connect(_draw_cores)
 	add_child(_cores)
+	_asks_layer = Node2D.new()
+	_asks_layer.name = "Asks"
+	_asks_layer.draw.connect(_draw_asks)
+	add_child(_asks_layer)
+	_mat.set_shader_parameter("ask_style", int(_ask_variant) if _ask_variant.is_valid_int() else 0)
+	_mat.set_shader_parameter("ask_color", Palette.color("caution"))
 	_captions = Node2D.new()
 	_captions.name = "Captions"
 	_captions.draw.connect(_draw_captions)
@@ -251,6 +272,8 @@ func _process(dt: float) -> void:
 	_sync(dt)
 	_lay_out()
 	_crown.modulate.a = 0.85 + 0.15 * _breath()
+	if _ask_variant == "1":
+		_asks_layer.queue_redraw()
 	_hover(dt)
 
 
@@ -702,6 +725,7 @@ func _glide(b: Branch, dt: float) -> void:
 ## plate, and the second line, old out as new comes in.
 func _fade(b: Branch, id: String, app, alive_now: bool, dt: float) -> void:
 	var step := dt / FADE
+	b.ask_k = move_toward(b.ask_k, 1.0 if alive_now and _asks(app) and not _ask_variant.is_empty() else 0.0, dt / ASK_RISE)
 	b.bud_k = move_toward(b.bud_k, 1.0 if alive_now and _bud(app) else 0.0, step)
 	b.dim_k = move_toward(b.dim_k, 1.0 if app != null and _dim(app) else 0.0, step)
 	# The caption's place, as last settled (_placed): it changes sides or
@@ -808,6 +832,7 @@ func _lay_out() -> void:
 		bough.set_instance_shader_parameter("active", b.bud_k)
 		bough.set_instance_shader_parameter("hidden", b.dim_k)
 		bough.set_instance_shader_parameter("sap", b.sap)
+		bough.set_instance_shader_parameter("ask", b.ask_k)
 		bough.set_instance_shader_parameter("sap_glow", b.glow if _effort(app) or _active(app) or b.glow > 0.0 else -1.0)
 	_lay_trunk(get_process_delta_time())
 	_redraw_crown_if_changed()
@@ -901,7 +926,7 @@ func _redraw_crown_if_changed() -> void:
 		var pts: PackedVector2Array = entry[4]
 		sig.append([app.id, app.name, (pts[-1] / TIP_STEP).round(), b.growth >= 1.0, b.twigs.duplicate(),
 			snappedf(entry[7], 0.02), snappedf(b.life, 0.02), _bud(app), _dim(app), snappedf(entry[5], 0.02), _subline(app),
-			snappedf(b.show, 0.02), snappedf(b.bud_k, 0.02), snappedf(b.dim_k, 0.02), snappedf(b.plate_k, 0.02),
+			snappedf(b.show, 0.02), snappedf(b.bud_k, 0.02), snappedf(b.ask_k, 0.02), snappedf(b.dim_k, 0.02), snappedf(b.plate_k, 0.02),
 			snappedf(b.sub_mix, 0.02), snappedf(b.cap_k, 0.02), b.flip_shown, b.nudge.round(), snappedf(b.cool, 0.02)])
 	if sig != _signature:
 		_signature = sig
@@ -1023,6 +1048,8 @@ func _draw_crown() -> void:
 		# A stuck claim's bud cools toward the frame, its halo thinning
 		# (YGG-66): a stall read without words.
 		var lit := bud * (1.0 - dim) * show
+		if _ask_variant == "1":
+			lit *= 1.0 - b.ask_k   # its gold bud gives way to the amber one (_draw_asks)
 		if lit > 0.0:
 			var warm := gold.lerp(frame, b.cool)
 			var halo := lit * (1.0 - 0.6 * b.cool)
@@ -1345,6 +1372,8 @@ func _subline(app) -> String:
 	var story := str(app.story).to_upper()
 	if not story.is_empty() and app.part > 0:
 		story += " P%d" % app.part
+	if _asks(app) and not _ask_variant.is_empty():
+		return "NEEDS INPUT" if story.is_empty() else "NEEDS INPUT · %s" % story
 	if _sessionless(app):
 		return "NO SESSION · %s" % story
 	if not str(app.stall).is_empty():
@@ -1594,3 +1623,27 @@ func _draw_cores() -> void:
 		var k := b.life if _held(app) else 1.0
 		var warm := gold.lerp(Palette.color("frame"), b.cool)
 		_cores.draw_circle(pts[-1], 1.8 * entry[6], Palette.dim(Palette.emit(warm, 1.0 - 0.5 * b.cool), 0.95 * k * on))
+
+
+## Variant 1: over a "needs input" branch's tip, a bud in caution amber
+## pulsing slowly; the branch stays calm. Redrawn every frame only while
+## the variant is on; a handful of circles.
+func _draw_asks() -> void:
+	if _ask_variant != "1":
+		return
+	var amber := Palette.color("caution")
+	var p := 0.5 - 0.5 * cos(TAU * fmod(Time.get_ticks_msec() / 1000.0, ASK_PULSE) / ASK_PULSE)
+	var lift := Palette.lift
+	for entry in _laid:
+		var b: Branch = entry[1]
+		if b.ask_k <= 0.0 or b.growth < 1.0:
+			continue
+		var pts: PackedVector2Array = entry[4]
+		var k: float = entry[6]
+		var tip := pts[-1]
+		var a := smoothstep(0.0, 1.0, b.ask_k) * b.life
+		_asks_layer.draw_circle(tip, (9.0 + 6.0 * p) * k, Palette.dim(amber, (0.08 + 0.16 * p) * a))
+		if lift > 0.0:
+			var r := (30.0 + 14.0 * p) * k
+			_asks_layer.draw_texture_rect(_bloom, Rect2(tip - Vector2(r, r), Vector2(r, r) * 2.0), false, Palette.dim(amber, (0.3 + 0.6 * p) * lift * a))
+		_asks_layer.draw_circle(tip, 3.6 * k, Palette.dim(Palette.emit(amber, 0.6), (0.7 + 0.3 * p) * a))

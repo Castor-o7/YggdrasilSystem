@@ -18,6 +18,11 @@ uniform float lift = 0.0;          // Palette.lift: 0 on the Mac, 1 on a plain 1
 // Variants for Josh (12-21, not for main): 0 the PR as is, 1 A gold flow,
 // 2 B a gold crest on a calm branch, 3 C a gold coil.
 uniform int sap_style = 0;
+// "needs input", for Josh (12-21, not for main): 0 still as #5; 2 a gold
+// crest risen to the tip and held; 3 the hairline breathing in ask_color.
+// (1, the amber bud, is drawn by the tree.)
+uniform int ask_style = 0;
+uniform vec4 ask_color : source_color = vec4(0.973, 0.655, 0.322, 1.0);
 
 instance uniform float heat : hint_range(0.0, 1.0) = 0.0;     // CPU, 0..1
 instance uniform float life : hint_range(0.0, 1.0) = 1.0;     // 1 alive, GHOST withered
@@ -30,6 +35,7 @@ instance uniform float sap = 0.0;                              // the bead's pla
 // the heat as before. bare: the trunk's own line, only its sap is drawn.
 instance uniform float sap_glow = -1.0;
 instance uniform float bare = 0.0;
+instance uniform float ask = 0.0;                              // needs input, eased in 0..1
 
 void fragment() {
 	float h = heat;
@@ -104,12 +110,32 @@ void fragment() {
 		flow = thread * env * 0.95 * lf;
 	}
 
+	// Needs input. 2: a gold crest rises once as the state comes in, then
+	// waits at the tip, held, not travelling. 3: the whole hairline
+	// brightens and dims together, slowly, in amber.
+	float held = 0.0;
+	float breathe_ask = 0.0;
+	if (ask_style == 2 && ask > 0.0) {
+		float at = mix(0.08, 0.86, smoothstep(0.0, 1.0, ask));
+		float dh = UV.x - at;
+		held = exp(-dh * dh * 140.0) * (1.0 - smoothstep(0.0, 2.5, across)) * 0.95 * lf
+			* smoothstep(0.0, 0.08, UV.x) * smoothstep(0.0, 0.15, ask);
+		flow = max(flow, held);
+	} else if (ask_style == 3 && ask > 0.0) {
+		float bp = 0.5 - 0.5 * cos(6.2832 * TIME / 4.0);
+		breathe_ask = ask * lf * (0.15 + 0.85 * bp) * smoothstep(0.0, 0.1, UV.x);
+	}
+
 	float sg = 0.0;
 	if (surge >= 0.0) {
 		float ds = UV.x - surge;
 		sg = exp(-ds * ds * 60.0) * (1.0 - smoothstep(0.0, 3.0, across)) * lf;
 	}
 	float a = min(1.0, (core + soft + halo) * alpha + glow + flow + sg);
+	if (breathe_ask > 0.0) {
+		float ring = exp(-across / (1.6 * hair)) * 0.45;
+		a = min(1.0, a + (core * 0.7 + ring) * breathe_ask);
+	}
 	if (bare > 0.5) {
 		a = min(1.0, flow);
 	}
@@ -118,6 +144,9 @@ void fragment() {
 		float gk = sap_style == 1 ? 0.95 : (sap_style == 3 ? 4.0 : 1.6);   // C: the thread is gold outright
 		rgb = mix(mix(col, gold_color.rgb, min(1.0, flow * gk)), light_color.rgb, min(1.0, sg))
 			* mix(1.0, headroom, max(flow, sg));
+	}
+	if (breathe_ask > 0.0) {
+		rgb = mix(rgb, ask_color.rgb, min(1.0, ask * 0.9));
 	}
 	COLOR = vec4(rgb, a);
 }

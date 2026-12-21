@@ -92,6 +92,9 @@ func _ready() -> void:
 			_check(b.glow < 0.01 and b.rate < 0.01 and b.heat < 0.08,
 				"%s is %s: still and unlit (%.2f, %.2f/s, heat %.2f)" % [t["name"], state, b.glow, b.rate, b.heat])
 	if not _headless:
+		for entry in tree._laid:
+			var pts: PackedVector2Array = entry[4]
+			print("  tip %s %d %d" % [entry[0], int(pts[-1].x), int(pts[-1].y)])
 		await _shot("still")
 		for i in 50:   # a clip: 10 s at 5 frames a second
 			await _seconds(0.2)
