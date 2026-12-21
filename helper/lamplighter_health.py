@@ -13,7 +13,7 @@
 # lamplighter's list (sparkling-pronghorn, 2026-12-15).
 #
 #   lamplighter_health.py [--once | --every 60] [--out PATH] [--on-watch NAME]
-#                         [--pin-status PATH] [--backups DIR]
+#                         [--pin-status PATH] [--backups DIR] [--watchdog-status PATH]
 #
 # The report, written atomically (a sibling file, then a rename):
 #   {"at": ms, "interval": s, "host", "on_watch", "reporter": {"commit"?, "sha256"},
@@ -22,6 +22,7 @@
 #    "viewer": {"up", "address", "reason"?},
 #    "pin-check": {"up", "at_ms"?, "stale"?, "path"?, "reason"?, "behind"?, "behind_overdue"?, "notes"?},
 #    "backups": {"up", "reason"?, "backup": {...}, "restore": {...}},
+#    "ci-watchdog": {"up", "at_ms"?, "stale"?, "path"?, "reason"?, "alarm"?},
 #    "tmp": {"used", "total"}, "root": {"used", "total"}}
 # A unit is up while its ActiveState is active; anything else, a unit that
 # can't be read included, is reported down with its state as the reason,
@@ -55,6 +56,15 @@
 # "partial" (YGG-85); `restore.skipped` keeps which and why. A proof
 # that didn't run unasked is a failed check, so dark, as any failure is.
 
+# `ci-watchdog` (YGG-90) is the local CI runner's watchdog (Rally RAL-259,
+# scripts/ci-local/ci_local_watchdog.py, every 5 minutes from its timer):
+# whether ci-local is running, polling and getting through its queue. Its
+# status file is written in the pin check's shape and read the same way,
+# never written: lit while it's fresh and names no problem; dark with its
+# first problem as the reason; dark and "stale" when the file is missing or
+# older than three of the watchdog's runs, the reason saying which. `alarm` is
+# the inbox item it holds open while it has problems, for the lamplighter.
+
 import hashlib
 import json
 import os
@@ -78,6 +88,8 @@ VIEWER = ("127.0.0.1", 7300)
 PIN_STATUS = os.path.expanduser("~/.local/state/marshal-pin-check/status.json")
 PIN_STALE_MS = 30 * 60 * 1000   # two of the check's 15-minute runs
 BACKUPS = os.path.expanduser("~/.local/state/db-backups")
+WATCHDOG_STATUS = os.path.expanduser("~/.local/state/ci-local-watchdog/status.json")
+WATCHDOG_STALE_MS = 15 * 60 * 1000   # three of the watchdog's 5-minute runs
 BACKUP_STALE_MS = 26 * 3600 * 1000           # a daily run, and two hours' grace
 RESTORE_STALE_MS = (7 * 24 + 6) * 3600 * 1000  # a weekly run, and six hours' grace
 
@@ -148,6 +160,38 @@ def pin(path=PIN_STATUS, now_ms=None):
 		return dict(out, up=False, reason="the pin check's status can't be read")
 	if problems:
 		out.update({"up": False, "reason": str(problems[0])})
+	return out
+
+
+def watchdog(path=WATCHDOG_STATUS, now_ms=None):
+	"""The local CI runner's watchdog's last run (YGG-90, Rally RAL-259), as a lamp."""
+	now_ms = int(time.time() * 1000) if now_ms is None else now_ms
+	unreadable = {"up": False, "reason": "the ci-local watchdog's status can't be read"}
+	try:
+		with open(path) as f:
+			d = json.load(f)
+	except FileNotFoundError:
+		return {"up": False, "stale": "missing", "path": path, "reason": "stale: no status file"}
+	except (OSError, ValueError):
+		return unreadable
+	if not isinstance(d, dict) or not isinstance(d.get("at_ms"), int):
+		return unreadable
+	out = {"up": True, "at_ms": d["at_ms"]}
+	alarm = (d.get("alarms") or {}).get("stuck") if isinstance(d.get("alarms"), dict) else None
+	if alarm is not None:
+		out["alarm"] = alarm
+	age = now_ms - d["at_ms"]
+	if age > WATCHDOG_STALE_MS:
+		out.update({"up": False, "stale": "old",
+			"reason": "stale: last ran %d min ago" % (age // 60000)})
+		return out
+	problems = d.get("problems")
+	if not isinstance(problems, list):
+		return dict(unreadable, at_ms=d["at_ms"])
+	if problems:
+		out.update({"up": False, "reason": str(problems[0])})
+	elif d.get("ok") is not True:
+		out.update({"up": False, "reason": "the ci-local watchdog says it isn't ok"})
 	return out
 
 
@@ -273,7 +317,7 @@ def usage(path):
 
 
 def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIEWER, me=None,
-		pin_status=PIN_STATUS, backups_dir=BACKUPS):
+		pin_status=PIN_STATUS, backups_dir=BACKUPS, watchdog_status=WATCHDOG_STATUS):
 	return {
 		"at": int(time.time() * 1000), "interval": interval,
 		"host": socket.gethostname(), "on_watch": on_watch,
@@ -283,6 +327,7 @@ def report(interval, on_watch, digest_pid=DIGEST_PID, units=UNITS, viewer_at=VIE
 		"viewer": viewer(viewer_at),
 		"pin-check": pin(pin_status),
 		"backups": backups(backups_dir),
+		"ci-watchdog": watchdog(watchdog_status),
 		"tmp": usage("/tmp"), "root": usage("/"),
 	}
 
@@ -298,7 +343,7 @@ def write(path, value):
 
 def main(argv):
 	every, once, out, on_watch = 60.0, False, OUT, os.environ.get("LAMPLIGHTER_NAME", "")
-	pin_status, backups_dir = PIN_STATUS, BACKUPS
+	pin_status, backups_dir, watchdog_status = PIN_STATUS, BACKUPS, WATCHDOG_STATUS
 	i = 0
 	while i < len(argv):
 		a = argv[i]
@@ -314,6 +359,8 @@ def main(argv):
 			pin_status = argv[i + 1]; i += 1
 		elif a == "--backups" and i + 1 < len(argv):
 			backups_dir = argv[i + 1]; i += 1
+		elif a == "--watchdog-status" and i + 1 < len(argv):
+			watchdog_status = argv[i + 1]; i += 1
 		else:
 			sys.stderr.write("lamplighter_health: unknown argument %s\n" % a)
 			return 2
@@ -321,7 +368,8 @@ def main(argv):
 	signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 	me = reporter()
 	while True:
-		write(out, report(every, on_watch, me=me, pin_status=pin_status, backups_dir=backups_dir))
+		write(out, report(every, on_watch, me=me, pin_status=pin_status, backups_dir=backups_dir,
+			watchdog_status=watchdog_status))
 		if once:
 			return 0
 		time.sleep(every)
