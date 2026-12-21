@@ -49,6 +49,11 @@
 # keeps its last good status when it fails, so its unit's result is what says
 # so at once. A restore check from before RAL-257 proved only that the tables
 # came back: still lit, with `proven` saying "tables only" for the lamplighter.
+# A proof the restore check left out on purpose (RAL-257's `skipped`: the
+# ledger with EXPECT_LEDGER=none, Marshal with MARSHAL_DB=none, the ledger's
+# second copy with no RALLY_BACKUP_DIR) keeps it lit, with the `note`
+# "partial" (YGG-85); `restore.skipped` keeps which and why. A proof
+# that didn't run unasked is a failed check, so dark, as any failure is.
 
 import hashlib
 import json
@@ -207,6 +212,10 @@ def backups(directory=BACKUPS, now_ms=None, result=_last_result):
 			"ok": restore.get("ok", True) is True}
 		# What it proved, for the lamplighter: RAL-257's proofs, or the tables alone before them.
 		r["proven"] = [k for k in ("rows_match_the_dump", "rally", "marshal") if restore.get(k)] or ["tables only"]
+		# YGG-85: what it left out on purpose, and why.
+		skipped = [x for x in restore.get("skipped") or [] if isinstance(x, dict) and x.get("what")]
+		if r["ok"] and skipped:
+			r["skipped"] = ["%s: %s" % (x["what"], x.get("why", "")) for x in skipped]
 		if not r["ok"]:
 			r["failed"] = str(restore.get("failed", ""))
 			problems.insert(0, "the restore check failed: %s" % r["failed"])
@@ -217,6 +226,8 @@ def backups(directory=BACKUPS, now_ms=None, result=_last_result):
 	if failed:
 		problems.insert(0, failed)
 	out = {"up": not problems, "backup": b, "restore": r}
+	if not problems and r.get("skipped"):
+		out["note"] = "partial"
 	if problems:
 		out["reason"] = problems[0]
 		out["problems"] = problems

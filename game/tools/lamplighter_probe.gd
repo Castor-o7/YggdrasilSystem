@@ -144,6 +144,19 @@ func _ready() -> void:
 	_check(not _keys().has("lamp:backups"), "the backups lit again: withdrawn")
 	await _seconds(dial.BREATH + 0.3)
 
+	# YGG-85: a proof the restore check left out on purpose: lit, said in words
+	# under the disc, nothing raised.
+	_feed({}, 0.2, 0.5, {"backups": "partial"})
+	await _frames(4)
+	var noted_lines: Array = dial.lines(true).map(func(l): return l[0])
+	_check(noted_lines[0] == "BACKUPS · PARTIAL", "its note under the disc (%s)" % [noted_lines])
+	_check(dial.dark().is_empty() and dial.noted().size() == 1, "lit, with one note")
+	_check(not _keys().has("lamp:backups"), "a note raises nothing")
+	await _shot("backups-noted")
+	_feed({}, 0.2, 0.5)
+	await _frames(4)
+	_check(dial.noted().is_empty() and not (dial.lines(true)[0][0] as String).begins_with("BACKUPS"), "the note goes with its cause")
+
 
 	# The report goes stale: past two intervals it fails, with rabbits.
 	Rally.ingest({"kind": "state", "interval": 2.0, "service": {"up": true},
@@ -165,8 +178,9 @@ func _ready() -> void:
 	get_tree().quit(1 if _fails else 0)
 
 
-## A state line with the lamps given as {name: reason} dark, the rest lit.
-func _feed(dark: Dictionary, tmp: float, disk: float) -> void:
+## A state line with the lamps given as {name: reason} dark, the rest lit,
+## and {name: note} on lit ones.
+func _feed(dark: Dictionary, tmp: float, disk: float, notes := {}) -> void:
 	_src.set_process(false)
 	var d: Dictionary = _src.state_at(_src.now())
 	var lamps: Array = []
@@ -174,6 +188,8 @@ func _feed(dark: Dictionary, tmp: float, disk: float) -> void:
 		var lamp := {"name": l["name"], "up": not dark.has(l["name"])}
 		if dark.has(l["name"]):
 			lamp["reason"] = dark[l["name"]]
+		elif notes.has(l["name"]):
+			lamp["note"] = notes[l["name"]]
 		lamps.append(lamp)
 	d["lamplighter"]["daemons"] = lamps
 	d["lamplighter"]["tmp"] = {"used": tmp * 16e9, "total": 16e9, "used_frac": tmp}
