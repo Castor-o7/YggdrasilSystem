@@ -8,7 +8,7 @@ extends Node
 ## Exits 1 on any failure; windowed it stays up for SHOW seconds.
 
 const BLOCK := preload("res://scenes/hull/sigil_block.tscn")
-const STATES := ["working", "job", "idle", "none"]
+const STATES := ["working", "job", "needs input", "idle", "none"]
 const SIZE := 200.0
 const GAP := 34.0
 const SHOW := 14.0
@@ -28,8 +28,9 @@ func _ready() -> void:
 	bg.color = Palette.color("ground")
 	# The sheet sits at the top left of the project's 1440×900; crop to SHEET.
 	bg.size = Vector2(1440.0, 900.0)
+	var cols := float(STATES.size())
 	add_child(bg)
-	print("motion_probe: sheet %d×%d" % [4.0 * (SIZE + GAP) + GAP, maps.size() * (SIZE + GAP + 18.0) + GAP + 14.0])
+	print("motion_probe: sheet %d×%d" % [cols * (SIZE + GAP) + GAP, maps.size() * (SIZE + GAP + 18.0) + GAP + 14.0])
 	var font: Font = load("res://fonts/ui.tres")
 	for j in STATES.size():
 		_text(font, STATES[j].to_upper(), Vector2(GAP + j * (SIZE + GAP) + SIZE * 0.5, GAP * 0.6))
@@ -86,6 +87,13 @@ func _rule() -> void:
 		# The warp is untouched: at full warp every state spins as today's.
 		for s in STATES:
 			_check(absf(_mean(map, s, 1.0) - 1.0) < 0.01, "%s: %s at full warp is the warp's own spin" % [map, s])
+	# Every state the feed sends has a motion of its own in the pick.
+	for st in ["working", "job", "needs input", "idle", "unreachable", "none"]:
+		_check(SigilBlock.MOTIONS["tide"].has(st), "tide maps %s" % st)
+	_check(SigilBlock.motion == "tide", "Josh's pick, tide, is the default")
+	# needs input is told from job by rhythm: tide's job swells, it steps.
+	_check(SigilBlock.MOTIONS["tide"]["needs input"][1] != SigilBlock.MOTIONS["tide"]["job"][1],
+		"tide: needs input moves unlike job")
 	# job is told from working by rhythm, not speed alone: its rate varies.
 	for map in ["tide", "tick"]:
 		var b: SigilBlock = BLOCK.instantiate()

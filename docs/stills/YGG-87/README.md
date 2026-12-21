@@ -5,6 +5,11 @@ watchman. a very very slow ring indicates idle etc". The watchman's and the lamp
 session's state (the feed's `caretakers`, PR #4). There's no new mark and no new words. Outside the warp only: as the
 warp rises each state's pace eases to 1, so the warp's spin is exactly what it was.
 
+**Josh picked tide (12-21, 17:50)**, and wants state shown visually, not as text: no state words on the
+discs. "needs input" (YGG-89: a caretaker blocked on Josh) beckons in tide: 0.9x in one short step every 2.4 s, still
+between, unlike job's swell. `picked-tide.mp4` / `picked-tide.png` show the pick across all five states. The other two
+mappings stay in `SigilBlock.MOTIONS` for the record.
+
 The pace multiplies every ring's speed. Today's rings take about 67 s, 2 min and 3 min a turn.
 
 | Mapping | working | job (its own job runs) | idle | none / can't be woken |

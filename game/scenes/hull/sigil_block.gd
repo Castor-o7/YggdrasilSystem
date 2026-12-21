@@ -82,13 +82,15 @@ var state := ""
 static var motion := "tide"
 ## This block's mapping instead of `motion`, for tools that lay several out.
 var motion_here := ""
+## Josh picked "tide" (12-21). "needs input" (YGG-89, blocked on Josh)
+## beckons: one short step every TICK, still between.
 const MOTIONS := {
-	"tide": {"working": [1.6, "steady"], "job": [0.9, "tide"], "idle": [0.12, "steady"],
-		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
-	"tick": {"working": [1.6, "steady"], "job": [0.9, "tick"], "idle": [0.12, "steady"],
-		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
-	"inner": {"working": [1.6, "steady"], "job": [1.6, "inner"], "idle": [0.12, "steady"],
-		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+	"tide": {"working": [1.6, "steady"], "job": [0.9, "tide"], "needs input": [0.9, "tick"],
+		"idle": [0.12, "steady"], "unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+	"tick": {"working": [1.6, "steady"], "job": [0.9, "tick"], "needs input": [0.9, "tide"],
+		"idle": [0.12, "steady"], "unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+	"inner": {"working": [1.6, "steady"], "job": [1.6, "inner"], "needs input": [0.9, "tick"],
+		"idle": [0.12, "steady"], "unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
 }
 const IDLE_PACE := 0.12
 const TIDE := 7.0
