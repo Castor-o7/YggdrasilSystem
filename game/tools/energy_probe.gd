@@ -87,7 +87,7 @@ func _ready() -> void:
 		if state in ["working", "job"]:
 			_check(b.glow >= tree.SAP_FLOOR * 0.9 and b.rate >= tree.ACTIVE_PULSE * 0.9,
 				"%s is %s: its sap flows (%.2f, %.2f/s)" % [t["name"], state, b.glow, b.rate])
-			_check(b.heat >= tree.ACTIVE_HEAT * 0.9, "%s is %s: warm as a running job was (%.2f)" % [t["name"], state, b.heat])
+			_check(b.heat >= (tree._active_heat() if tree.has_method("_active_heat") else tree.ACTIVE_HEAT) * 0.9, "%s is %s: warm as a running job was (%.2f)" % [t["name"], state, b.heat])
 		elif not state.is_empty():
 			_check(b.glow < 0.01 and b.rate < 0.01 and b.heat < 0.08,
 				"%s is %s: still and unlit (%.2f, %.2f/s, heat %.2f)" % [t["name"], state, b.glow, b.rate, b.heat])

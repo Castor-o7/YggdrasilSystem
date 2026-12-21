@@ -109,6 +109,16 @@ const ACTIVE_PULSE := 0.2
 ## golden flow is as present as it was then; an idle one's is held under
 ## the bead's threshold, as a team's with no job was.
 const ACTIVE_HEAT := 0.8
+## Variants for Josh (12-21, not for main): $YGG_SAP_VARIANT A, B or C.
+## A: the flow in gold. B: the branch calm and thin, a gold crest carrying
+## the light. C: a gold coil winding up the hairline. "" is the PR as is.
+var _variant := OS.get_environment("YGG_SAP_VARIANT").to_upper()
+## B and C keep an active branch calm and thin: the light is in the flow.
+const VARIANT_HEAT := 0.25
+
+
+func _active_heat() -> float:
+	return VARIANT_HEAT if _variant in ["B", "C"] else ACTIVE_HEAT
 const STUCK_AFTER := 300.0
 const COOL_OVER := 1200.0
 const TRUNK_CPU_FULL := 4.0
@@ -208,6 +218,7 @@ func _ready() -> void:
 	_mat.set_shader_parameter("frame_color", Palette.color("frame"))
 	_mat.set_shader_parameter("light_color", Palette.color("light"))
 	_mat.set_shader_parameter("gold_color", Palette.color("core"))
+	_mat.set_shader_parameter("sap_style", {"A": 1, "B": 2, "C": 3}.get(_variant, 0))
 	add_to_group("hud_quiet")
 	_trunk = Line2D.new()
 	_trunk.name = "Trunk"
@@ -640,7 +651,7 @@ func _cool_of(app) -> float:
 ## the helper's effort, the team's process-tree CPU.
 func _heat_of(app) -> float:
 	if _active(app):
-		return maxf(ACTIVE_HEAT, clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0))
+		return maxf(_active_heat(), clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0))
 	if _rally and app != null and not str(app.get("state")).is_empty():
 		return minf(RALLY_REST_HEAT, clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0) if _effort(app) else app.cpu)
 	if _effort(app):

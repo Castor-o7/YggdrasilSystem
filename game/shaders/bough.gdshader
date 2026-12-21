@@ -15,6 +15,9 @@ uniform float headroom = 1.0;      // Palette.headroom; the sap alone spends it
 uniform float surge = -1.0;        // the warp: a bead at this place on every bough, none below 0
 uniform float hair = 1.0;          // Palette.hair: hairline width on a plain screen
 uniform float lift = 0.0;          // Palette.lift: 0 on the Mac, 1 on a plain 1080p screen
+// Variants for Josh (12-21, not for main): 0 the PR as is, 1 A gold flow,
+// 2 B a gold crest on a calm branch, 3 C a gold coil.
+uniform int sap_style = 0;
 
 instance uniform float heat : hint_range(0.0, 1.0) = 0.0;     // CPU, 0..1
 instance uniform float life : hint_range(0.0, 1.0) = 1.0;     // 1 alive, GHOST withered
@@ -77,7 +80,11 @@ void fragment() {
 	// without it, the bead as before.
 	float bead;
 	float wide = 2.0 + 2.0 * h;
-	if (sap_glow >= 0.0) {
+	if (sap_glow >= 0.0 && sap_style == 2) {
+		// B: a crest a sixth of the branch, full light, on a hairline.
+		bead = exp(-d * d * 140.0);
+		wide = 2.5;
+	} else if (sap_glow >= 0.0) {
 		bead = 0.6 * exp(-d * d * 30.0);
 		wide = 3.5 + 3.0 * h;
 	} else {
@@ -86,6 +93,16 @@ void fragment() {
 	// Faded in from the root and out at the tip, so a pulse rises and goes.
 	bead *= lit * smoothstep(0.0, 0.08, UV.x) * (1.0 - smoothstep(0.9, 1.0, UV.x));
 	float flow = bead * (1.0 - smoothstep(0.0, wide, across)) * 0.9 * lf;
+	if (sap_style == 3 && sap_glow >= 0.0) {
+		// C: a fine thread winding round the hairline, its turns running up
+		// with the sap, brightest where the swell is.
+		float yc = (UV.y - 0.5) * W;
+		float turn = 6.2832 * (UV.x * 10.0 - sp * 10.0);
+		float amp = mix(1.6, 2.6, nr) * hair;
+		float thread = exp(-pow(yc - amp * sin(turn), 2.0) / (1.1 * hair * hair));
+		float env = lit * (0.7 + 0.3 * exp(-d * d * 30.0)) * smoothstep(0.0, 0.08, UV.x) * (1.0 - smoothstep(0.9, 1.0, UV.x));
+		flow = thread * env * 0.95 * lf;
+	}
 
 	float sg = 0.0;
 	if (surge >= 0.0) {
@@ -97,5 +114,10 @@ void fragment() {
 		a = min(1.0, flow);
 	}
 	vec3 rgb = mix(col, light_color.rgb, min(1.0, flow * 0.7 + sg)) * mix(1.0, headroom, max(flow, sg));
+	if (sap_style >= 1) {
+		float gk = sap_style == 1 ? 0.95 : 1.6;
+		rgb = mix(mix(col, gold_color.rgb, min(1.0, flow * gk)), light_color.rgb, min(1.0, sg))
+			* mix(1.0, headroom, max(flow, sg));
+	}
 	COLOR = vec4(rgb, a);
 }
