@@ -963,27 +963,50 @@ class Feed:
 				names.append(who)
 			if e.get("succeeds"):
 				succeeds[who] = str(e["succeeds"])
+		# A predecessor with a successor isn't a row of its own: what Rally
+		# still records under its name (a restart's claims stay on the old
+		# team) shows on its newest successor's row, through a chain of
+		# restarts. A successor's own claim, stall and records come first.
+		heir = {}
+		for who, old in succeeds.items():
+			heir[old] = who  # in order added, so the newest successor wins
+		def fold(name):
+			seen = {name}
+			while name in heir and heir[name] not in seen:
+				name = heir[name]
+				seen.add(name)
+			return name
+		names = [n for n in names if n not in heir]
 		claims = {}
-		for c in brief.get("claims", []):
-			if isinstance(c, dict) and self._in(projects, c.get("story", "")):
-				team = str(c.get("team", ""))
-				claims.setdefault(team, c)
-				if team not in names:
-					names.append(team)
+		for own in (True, False):
+			for c in brief.get("claims", []):
+				if isinstance(c, dict) and self._in(projects, c.get("story", "")):
+					team = fold(str(c.get("team", "")))
+					if (team == str(c.get("team", ""))) == own:
+						claims.setdefault(team, c)
+						if team not in names:
+							names.append(team)
 		declared = {str(t.get("name", t.get("team", ""))): t for t in brief.get("teams", []) if isinstance(t, dict)}
 		stall = {}
-		for r in (self.stalls or {}).get("rows", []):
-			stall.setdefault(r["team"], r["row"])
+		for own in (True, False):
+			for r in (self.stalls or {}).get("rows", []):
+				if (fold(r["team"]) == r["team"]) == own:
+					stall.setdefault(fold(r["team"]), r["row"])
+		first_record, last_record = {}, {}
+		for team, at in self.first_record.items():
+			first_record[fold(team)] = min(at, first_record.get(fold(team), at))
+		for team, at in self.last_record.items():
+			last_record[fold(team)] = max(at, last_record.get(fold(team), at))
 		sessions = (self.roster or {}).get("sessions", []) if self.marshal.get("up") else None
 		out = []
 		for name in names:
 			t = {"name": name,
 				"resting": str(declared.get(name, {}).get("status", "")) == "resting",
 				"stall": stall.get(name, "")}
-			if name in self.first_record:
-				t["first_record_ms"] = self.first_record[name]
-			if name in self.last_record:
-				t["last_record_ms"] = self.last_record[name]
+			if name in first_record:
+				t["first_record_ms"] = first_record[name]
+			if name in last_record:
+				t["last_record_ms"] = last_record[name]
 			if name in succeeds:
 				t["succeeds"] = succeeds[name]
 			c = claims.get(name)

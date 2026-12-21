@@ -730,6 +730,63 @@ class SuccessionTests(Fixture):
 		self.assertIn("late-joiner", teams)
 		self.assertNotIn("succeeds", teams["late-joiner"])
 
+	def test_a_predecessor_folds_into_its_newest_successor(self):
+		"""12-21's shape: restarted sessions' teams are still in the rally with
+		no session, and their successors' claims are recorded under the old
+		team. The old team isn't a row; its claim, title, leg, records and
+		stall show on its newest successor's, through a chain. A dead team
+		with no successor stays."""
+		r = routes()
+		r["/v1/rallies"] = {"open": dict(r["/v1/rallies"]["open"],
+			teams=["rugged-gull", "jade-blenny", "sparkling-pronghorn", "lucid-stag", "lone-heron"],
+			sessions=[
+				{"session": "seafaring-springbok", "remove": False, "succeeds": "lucid-stag"},
+				{"session": "alpine-polecat", "remove": False, "succeeds": "jade-blenny"},
+				{"session": "petite-alder", "remove": False, "succeeds": "rugged-gull"},
+				{"session": "sapphire-cove", "remove": False, "succeeds": "sparkling-pronghorn"},
+				# a chain: sapphire-cove restarted again
+				{"session": "misty-crane", "remove": False, "succeeds": "sapphire-cove"},
+				{"session": "glacial-serval", "remove": False}])}
+		r["/v1/brief"] = {"claims": [
+			{"story": "YGG-168", "team": "jade-blenny", "at_ms": NOW - 60000, "state": "claimed", "leg": "2"},
+			{"story": "YGG-120", "team": "sparkling-pronghorn", "at_ms": NOW - 90000, "state": "claimed"},
+			# a successor's own claim comes before its predecessor's
+			{"story": "YGG-200", "team": "rugged-gull", "at_ms": NOW - 70000, "state": "claimed"},
+			{"story": "YGG-201", "team": "petite-alder", "at_ms": NOW - 50000, "state": "claimed"},
+			{"story": "YGG-9", "team": "lone-heron", "at_ms": NOW - 80000, "state": "claimed"}],
+			"teams": []}
+		r["/v1/stories/YGG-168"] = {"detail": {"history": [{"seq": 7192, "change": {
+			"change": "new_story", "story": "YGG-168", "title": "Reap the fake terminal"}}]}}
+		for s in ("YGG-120", "YGG-200", "YGG-201", "YGG-9"):
+			r["/v1/stories/" + s] = {"detail": {"history": []}}
+		live = ["seafaring-springbok", "alpine-polecat", "petite-alder", "misty-crane", "glacial-serval"]
+		roster = {"read_at": NOW, "sessions": [{"nickname": n, "wake": "channel", "declared": {"activity": "busy"}}
+			for n in live]}
+		f = self.feed(FakeService(r), self.roster_cmd(roster))
+		f.tick_side_sources({"roster": True})
+		f.stalls = {"rows": [{"team": "jade-blenny", "row": "claim-quiet"}]}
+		f.first_record.update({"jade-blenny": NOW - 9000000, "alpine-polecat": NOW - 100000})
+		f.last_record.update({"jade-blenny": NOW - 8000000, "alpine-polecat": NOW - 50000})
+		teams = {t["name"]: t for t in f.state(True)["teams"]}
+		for gone in ("rugged-gull", "jade-blenny", "sparkling-pronghorn", "lucid-stag", "sapphire-cove"):
+			self.assertNotIn(gone, teams, "%s has a successor" % gone)
+		mine = teams["alpine-polecat"]
+		self.assertEqual(mine["succeeds"], "jade-blenny")
+		self.assertEqual(mine["story"], "YGG-168")
+		self.assertEqual(mine["story_title"], "Reap the fake terminal")
+		self.assertEqual(mine["leg"], "2")
+		self.assertEqual(mine["stall"], "claim-quiet")
+		self.assertEqual(mine["first_record_ms"], NOW - 9000000, "the chain's oldest")
+		self.assertEqual(mine["last_record_ms"], f.last_record["alpine-polecat"], "the chain's newest")
+		self.assertEqual(mine["session"]["count"], 1)
+		self.assertEqual(teams["misty-crane"]["story"], "YGG-120", "through the chain")
+		self.assertEqual(teams["petite-alder"]["story"], "YGG-201", "its own claim first")
+		self.assertNotIn("story", teams["seafaring-springbok"])
+		self.assertEqual(teams["lone-heron"]["story"], "YGG-9", "no successor: it stays")
+		self.assertEqual(teams["lone-heron"]["session"]["count"], 0)
+		self.assertIn("glacial-serval", teams)
+		self.assertEqual(sorted(teams), sorted(live + ["lone-heron"]))
+
 
 class ProbeTests(Fixture):
 	def test_seed_then_only_new_ticker_records(self):
