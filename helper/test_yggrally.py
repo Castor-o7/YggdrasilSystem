@@ -842,6 +842,37 @@ class CaretakerTests(Fixture):
 			("unreachable", "deaf"))
 		self.assertNotIn("state_why", teams["petite-alder"])
 
+	def test_a_session_waiting_on_its_operator_needs_input(self):
+		"""YGG-89: Claude Code's `waiting` (a prompt only the operator can
+		answer), as Marshal's shim passes it on since MAR-169, or bare before,
+		is "needs input" for a team and a caretaker alike: never unreachable,
+		though it has no wake path and has been quiet an hour (YGG-82 still
+		lists it deaf, which it is: mail can't wake it), and never idle."""
+		def blocked(nick, act):
+			return {"nickname": nick, "session_id": nick + "-id", "wake": "none",
+				"declared": {"activity": act, "last_activity_at": NOW - 3600000},
+				"recorded": {"waiting": False, "bound_to_connection": True}}
+		s = [blocked("glacial-serval", "waiting: input needed"), blocked("petite-alder", "waiting"),
+			blocked("seafaring-springbok", "waiting: input needed"),
+			{"nickname": "sapphire-cove", "wake": "busy", "declared": {"activity": "busy"}}]
+		d = self.live(sessions=s)
+		teams = {t["name"]: t for t in d["teams"]}
+		self.assertEqual((teams["glacial-serval"]["state"], teams["glacial-serval"]["state_why"]),
+			("needs input", "input needed"))
+		self.assertEqual(teams["petite-alder"]["state"], "needs input", "a shim from before MAR-169")
+		self.assertNotIn("state_why", teams["petite-alder"], "a bare waiting says no what-for")
+		# The rule itself: by prefix, bare, and nothing that only looks like it.
+		st = lambda act: yggrally.Feed._state([{"declared": {"activity": act}}], NOW)
+		self.assertEqual(st("waiting: input needed"), ("needs input", "input needed"))
+		self.assertEqual(st("waiting: permission"), ("needs input", "permission"))
+		self.assertEqual(st("waiting"), ("needs input", ""))
+		self.assertEqual(st("waitingroom"), ("idle", ""))
+		self.assertEqual(d["caretakers"]["watchman"]["state"], "needs input")
+		# a busy session on the same team still reads working
+		s[0] = dict(s[0], nickname="sapphire-cove")
+		teams = {t["name"]: t for t in self.live(sessions=s)["teams"]}
+		self.assertEqual(teams["sapphire-cove"]["state"], "working")
+
 	def test_no_session_and_limited_are_unreachable(self):
 		s = [{"nickname": "petite-alder", "wake": "limited", "declared": {"activity": "idle"},
 			"recorded": {"usage_limited": {"since": NOW - 60000}}}]
