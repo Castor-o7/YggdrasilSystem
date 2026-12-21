@@ -64,6 +64,9 @@ class Team extends "res://autoload/workspace.gd".App:
 	var claim_since := 0.0    # unix seconds; 0 without a claim
 	var last_record := 0.0    # unix seconds of its newest record; 0 if none
 	var running := false      # a job of its own runs (a gate, a build)
+	## The helper's one rule (YGG-87): working, job, idle or unreachable;
+	## "" before any roster read. Working or job is active (YGG-88).
+	var state := ""
 	var last_ran := 0.0       # unix seconds it was last seen running; 0 if never (YGG-33)
 	var resting := false
 	var stall := ""           # a `rally stalls` row, or ""
@@ -446,6 +449,8 @@ func _ingest_teams(list: Array) -> void:
 		# Left out while the roster can't be read: the last known value holds.
 		if raw.has("running"):
 			team.running = bool(raw["running"])
+		if raw.has("state"):
+			team.state = str(raw["state"])
 		team.last_ran = maxf(team.last_ran, float(raw.get("last_ran_ms", 0)) / 1000.0)
 		if team.running:
 			team.last_ran = maxf(team.last_ran, now)

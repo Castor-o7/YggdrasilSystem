@@ -11,7 +11,7 @@ under `game/`. Mockup: https://claude.ai/artifact/Xy7mvK7fgkp4Nz7TimaZ4T
 | a team | a branch | `Branch` (`tree.gd:83-93`), keyed by id. The slot comes from a hash of the id (`tree.gd:132`, `tree.gd:242`), so a team grows on the same side every day. |
 | an agent session | a twig | `Branch.twigs`, one growth value per twig, fanned at the tip (`tree.gd:180-187`, `tree.gd:446-468`) |
 | an open claim | a gold bud | the frontmost bud: `app.active` (`tree.gd:470-474`, core at `tree.gd:519-525`, shader at `shaders/bough.gdshader:392`) |
-| a team's job running | the sap bead | the bead is gated on heat ≥ 0.08 (`bough.gdshader:419`). The tree walks it, not the clock (`tree.gd:176`), so a change of pace never makes it jump. |
+| a team's job running | the sap bead | the bead is gated on heat ≥ 0.08 (`bough.gdshader:419`). The tree walks it, not the clock (`tree.gd:176`), so a change of pace never makes it jump. Since YGG-88 an active team (the helper's `state` working or job, YGG-87) is always warm (`ACTIVE_HEAT`) and its Swell sap always flows; idle is still. |
 | a stalled team | a dimmed branch | `hidden` dims the bough, twigs and name to 0.55 (`bough.gdshader:391`, `tree.gd:437-438`, `tree.gd:488`) |
 | a parked team | a ghost | `alive = false` withers the branch to `GHOST` (`tree.gd:189`, `tree.gd:211-227`) |
 | `rally-session --succeeds` | regrows on the same branch | the revive path (`autoload/workspace.gd:259-265`) and life climbing back from a ghost (`tree.gd:178`) |
