@@ -501,6 +501,13 @@ class Feed:
 		return out
 
 	@staticmethod
+	def _waits_on_operator(activity):
+		"""Whether a declared activity is Claude Code's `waiting` (YGG-89): bare
+		from a shim before MAR-169, "waiting: <what for>" since."""
+		a = str(activity or "")
+		return a == "waiting" or a.startswith("waiting:")
+
+	@staticmethod
 	def _deaf_s(s, now):
 		"""YGG-82, not drawn yet: how long, in whole seconds, session `s`
 		(a roster row) has been deaf, or None. Deaf is connected and not parked
@@ -1169,7 +1176,11 @@ class Feed:
 		on the roster ("no session"), every session parked on its usage
 		limit ("limited", MAR-165) or deaf ("deaf", YGG-82); otherwise
 		"idle", a Marshal wait included, since every agent parks in one
-		between turns."""
+		between turns. Ahead of those, "needs input" (YGG-89) while a session
+		is blocked on its operator: Claude Code's `waiting` status, which
+		Marshal's shim passes on as "waiting: <what for>" (MAR-169), why being
+		that what-for ("input needed"), or "" from a shim before MAR-169. It's
+		never "unreachable" or "idle": the operator is the one it waits on."""
 		if not mine:
 			return "unreachable", "no session"
 		acts = [str((s.get("declared") or {}).get("activity") or "idle") for s in mine]
@@ -1177,6 +1188,9 @@ class Feed:
 			return "working", ""
 		if "shell" in acts:
 			return "job", ""
+		waits = [a for a in acts if Feed._waits_on_operator(a)]
+		if waits:
+			return "needs input", waits[0].partition(":")[2].strip()
 		if all(Feed._limited(s) is not None for s in mine):
 			return "unreachable", "limited"
 		if all(Feed._deaf_s(s, now) is not None for s in mine):
@@ -1224,8 +1238,9 @@ class Feed:
 		for u in d.get("units", []):
 			if isinstance(u, dict):
 				lamps.append(self._lamp(u.get("name", u.get("unit", "")), u))
-		# YGG-81: the Marshal pin check's lamp, after the viewer; YGG-83: the backups' after it.
-		for name in ("digest", "viewer", "pin-check", "backups"):
+		# YGG-81: the Marshal pin check's lamp, after the viewer; YGG-83: the backups' after it;
+		# YGG-90: the ci-local watchdog's last.
+		for name in ("digest", "viewer", "pin-check", "backups", "ci-watchdog"):
 			if isinstance(d.get(name), dict):
 				lamps.append(self._lamp(name, d[name]))
 		out["daemons"] = lamps

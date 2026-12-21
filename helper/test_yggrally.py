@@ -842,6 +842,37 @@ class CaretakerTests(Fixture):
 			("unreachable", "deaf"))
 		self.assertNotIn("state_why", teams["petite-alder"])
 
+	def test_a_session_waiting_on_its_operator_needs_input(self):
+		"""YGG-89: Claude Code's `waiting` (a prompt only the operator can
+		answer), as Marshal's shim passes it on since MAR-169, or bare before,
+		is "needs input" for a team and a caretaker alike: never unreachable,
+		though it has no wake path and has been quiet an hour (YGG-82 still
+		lists it deaf, which it is: mail can't wake it), and never idle."""
+		def blocked(nick, act):
+			return {"nickname": nick, "session_id": nick + "-id", "wake": "none",
+				"declared": {"activity": act, "last_activity_at": NOW - 3600000},
+				"recorded": {"waiting": False, "bound_to_connection": True}}
+		s = [blocked("glacial-serval", "waiting: input needed"), blocked("petite-alder", "waiting"),
+			blocked("seafaring-springbok", "waiting: input needed"),
+			{"nickname": "sapphire-cove", "wake": "busy", "declared": {"activity": "busy"}}]
+		d = self.live(sessions=s)
+		teams = {t["name"]: t for t in d["teams"]}
+		self.assertEqual((teams["glacial-serval"]["state"], teams["glacial-serval"]["state_why"]),
+			("needs input", "input needed"))
+		self.assertEqual(teams["petite-alder"]["state"], "needs input", "a shim from before MAR-169")
+		self.assertNotIn("state_why", teams["petite-alder"], "a bare waiting says no what-for")
+		# The rule itself: by prefix, bare, and nothing that only looks like it.
+		st = lambda act: yggrally.Feed._state([{"declared": {"activity": act}}], NOW)
+		self.assertEqual(st("waiting: input needed"), ("needs input", "input needed"))
+		self.assertEqual(st("waiting: permission"), ("needs input", "permission"))
+		self.assertEqual(st("waiting"), ("needs input", ""))
+		self.assertEqual(st("waitingroom"), ("idle", ""))
+		self.assertEqual(d["caretakers"]["watchman"]["state"], "needs input")
+		# a busy session on the same team still reads working
+		s[0] = dict(s[0], nickname="sapphire-cove")
+		teams = {t["name"]: t for t in self.live(sessions=s)["teams"]}
+		self.assertEqual(teams["sapphire-cove"]["state"], "working")
+
 	def test_no_session_and_limited_are_unreachable(self):
 		s = [{"nickname": "petite-alder", "wake": "limited", "declared": {"activity": "idle"},
 			"recorded": {"usage_limited": {"since": NOW - 60000}}}]
@@ -1147,6 +1178,36 @@ esac""")
 		lamp = yggrally.Feed._lamp("pin-check", bad)
 		self.assertEqual(lamp, {"name": "pin-check", "up": False, "reason": "the running daemon isn't the deployed build"})
 
+	def test_ci_watchdog_lamp(self):
+		"""YGG-90: the ci-local watchdog's status (Rally RAL-259), read as the
+		pin check's is: lit fresh and with no problem; dark with the first
+		problem; dark and stale when missing or past three 5-minute runs."""
+		path = os.path.join(self.tmp, "watchdog.json")
+		now = 1_797_893_038_727
+		def status(**d):
+			with open(path, "w") as f:
+				json.dump(dict({"at_ms": now - 60_000, "ok": True, "problems": [], "alarms": {"stuck": None},
+					"heartbeat": {"queued": 0}}, **d), f)
+			return self.lh.watchdog(path, now_ms=now)
+		self.assertEqual(status(), {"up": True, "at_ms": now - 60_000})
+		bad = status(ok=False, problems=["ci-local.service isn't running (failed)", "no heartbeat it can read"],
+			alarms={"stuck": 7290})
+		self.assertEqual((bad["up"], bad["reason"], bad["alarm"]), (False, "ci-local.service isn't running (failed)", 7290))
+		self.assertEqual(status(ok=False)["reason"], "the ci-local watchdog says it isn't ok", "not ok with no problem named is still dark")
+		old = status(at_ms=now - 16 * 60_000)
+		self.assertEqual((old["up"], old["stale"], old["reason"]), (False, "old", "stale: last ran 16 min ago"))
+		self.assertTrue(status(at_ms=now - 14 * 60_000)["up"], "within three runs")
+		self.assertEqual(status(problems=None)["reason"], "the ci-local watchdog's status can't be read")
+		os.remove(path)
+		gone = self.lh.watchdog(path, now_ms=now)
+		self.assertEqual((gone["up"], gone["stale"], gone["reason"], gone["path"]), (False, "missing", "stale: no status file", path))
+		with open(path, "w") as f:
+			f.write("{not json")
+		self.assertEqual(self.lh.watchdog(path, now_ms=now), {"up": False, "reason": "the ci-local watchdog's status can't be read"})
+		# Through yggrally: a lamp named ci-watchdog, with its reason and nothing else.
+		self.assertEqual(yggrally.Feed._lamp("ci-watchdog", bad),
+			{"name": "ci-watchdog", "up": False, "reason": "ci-local.service isn't running (failed)"})
+
 	def test_backups_lamp(self):
 		"""YGG-83: lit while the dump is under 26 h old and the restore check under
 		7 days 6 h and ok, neither unit failed; dark with the first problem, a
@@ -1238,8 +1299,10 @@ esac""")
 		os.makedirs(backups)
 		_write(os.path.join(backups, "status.json"), {"last_ok": "x", "at_ms": int(time.time() * 1000)})
 		_write(os.path.join(backups, "restore-status.json"), {"ok": True, "run": "x", "checked_at_ms": int(time.time() * 1000)})
+		watchdog = os.path.join(self.tmp, "ci-local-watchdog.json")
+		_write(watchdog, {"at_ms": int(time.time() * 1000), "ok": True, "problems": [], "alarms": {"stuck": None}})
 		self.assertEqual(self.lh.main(["--once", "--out", out, "--on-watch", "lamp", "--every", "45",
-			"--pin-status", pin, "--backups", backups]), 0)
+			"--pin-status", pin, "--backups", backups, "--watchdog-status", watchdog]), 0)
 		self.assertEqual(os.listdir(os.path.dirname(out)), ["health.json"], "no temporary left behind")
 		with open(out) as f:
 			d = json.load(f)
@@ -1249,8 +1312,9 @@ esac""")
 		f = yggrally.Feed(dict(yggrally.parse_args([]), lamplighter=out))
 		lamp = f._lamplighter()
 		self.assertTrue(lamp["up"])
-		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 4, "the units, digest, viewer, pin-check and backups")
-		self.assertEqual(lamp["daemons"][-2:], [{"name": "pin-check", "up": True}, {"name": "backups", "up": True}])
+		self.assertEqual(len(lamp["daemons"]), len(self.lh.UNITS) + 5, "the units, digest, viewer, pin-check, backups and ci-watchdog")
+		self.assertEqual(lamp["daemons"][-3:], [{"name": "pin-check", "up": True}, {"name": "backups", "up": True},
+			{"name": "ci-watchdog", "up": True}])
 		self.assertEqual(self.lh.main(["--bogus"]), 2)
 
 
