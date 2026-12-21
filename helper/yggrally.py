@@ -848,7 +848,77 @@ class Feed:
 		lamp = self._lamplighter()
 		if lamp is not None:
 			line["lamplighter"] = lamp
+		if line["service"].get("up"):
+			line["caretakers"] = self._caretakers(open_rally, brief, lamp)
 		return line
+
+	def _watchmen(self):
+		"""The designated watchmen's names in the order Rally gives them
+		(`rally designation`, RAL-51), or None with why."""
+		try:
+			d = self.service.get("/v1/designation")
+		except Down as e:
+			return None, "the designation can't be read (%s)" % e
+		names = [str(w["name"]) for w in (d.get("watchmen") or []) if isinstance(w, dict) and w.get("name")]
+		return names, "" if names else "no watchman is designated"
+
+	def _caretakers(self, open_rally, brief, lamp):
+		"""YGG-87: the watchman and the lamplighter, each as its own session:
+		{"name", "state", "why"?, "activity", "wake", "status"?,
+		"status_at_ms"?, "story"?, "part"?}. The watchman is whoever Rally's
+		designation names, followed through the open rally's `succeeds`
+		records to a nickname on Marshal's roster, as `rally digest` and
+		Rally's runner watchdog find it (RAL-259); `designated` keeps the
+		name it started from. The lamplighter is its report's `on_watch`,
+		followed the same way. One nobody resolves to is {"name": "",
+		"state": "none", "why"}: no caretaker on watch, never a stale name."""
+		_, _, heir = self._succession(open_rally)
+		sessions = (self.roster or {}).get("sessions", []) if self.marshal.get("up") else None
+		on_roster = {str(s.get("nickname", "")) for s in sessions or [] if isinstance(s, dict)}
+		out = {}
+		names, why = self._watchmen()
+		lw = (lamp or {}).get("on_watch") or ""
+		for role, starts, why in (("watchman", names, why),
+				("lamplighter", [lw] if lw else None, "" if lw else "no lamplighter on watch")):
+			if sessions is None:
+				out[role] = {"name": "", "state": "none", "why": "Marshal isn't read"}
+				continue
+			if not starts:
+				out[role] = {"name": "", "state": "none", "why": why}
+				continue
+			name = next((self._fold(heir, n) for n in starts if self._fold(heir, n) in on_roster), "")
+			if not name:
+				out[role] = {"name": "", "state": "none",
+					"why": "the %s (%s) isn't on Marshal's roster" % (role, ", ".join(starts))}
+				continue
+			out[role] = self._caretaker(name, [s for s in sessions if isinstance(s, dict)
+				and str(s.get("nickname", "")) == name], brief, heir)
+			if role == "watchman":
+				out[role]["designated"] = next(n for n in starts if self._fold(heir, n) == name)
+		return out
+
+	def _caretaker(self, name, mine, brief, heir):
+		state = self._state(mine, now_ms())
+		acts = [str((s.get("declared") or {}).get("activity") or "idle") for s in mine]
+		c = {"name": name, "state": state[0], "activity": next((a for a in acts if a != "idle"), "idle"),
+			"wake": str(mine[0].get("wake", ""))}
+		if state[1]:
+			c["why"] = state[1]
+		status = self._newest_status(mine)
+		if status:
+			c["status"] = status[0]
+			if status[1]:
+				c["status_at_ms"] = status[1]
+		# Its newest open claim, in any project: its own, or one held under
+		# a name it succeeds.
+		claims = [x for x in brief.get("claims", []) if isinstance(x, dict)
+			and self._fold(heir, str(x.get("team", ""))) == name]
+		if claims:
+			x = max(claims, key=lambda x: int(x.get("at_ms", 0)))
+			c["story"] = str(x.get("story", ""))
+			if x.get("part"):
+				c["part"] = int(x["part"])
+		return c
 
 	def _need(self, need):
 		"""The inbox read: an event when it crosses 0, or the gap's close."""
@@ -945,12 +1015,15 @@ class Feed:
 			rows.append(row)
 		return {"count": len(rows), "rows": rows}
 
-	def _teams(self, open_rally, projects, brief):
-		names = [str(t) for t in open_rally.get("teams", [])]
-		# Sessions added since it opened, and each restart's predecessor
-		# (RAL-110: `rally rally-session add <new> --succeeds <old>`).
+	@staticmethod
+	def _succession(open_rally):
+		"""(names, succeeds, heir) of the open rally: its teams with the
+		sessions added since it opened, each successor's predecessor, and each
+		predecessor's newest successor (RAL-110: `rally rally-session add <new>
+		--succeeds <old>`). A removed session drops out of both."""
+		names = [str(t) for t in (open_rally or {}).get("teams", [])]
 		succeeds = {}
-		for e in open_rally.get("sessions", []):
+		for e in (open_rally or {}).get("sessions", []):
 			if not isinstance(e, dict):
 				continue
 			who = str(e.get("session", ""))
@@ -970,12 +1043,20 @@ class Feed:
 		heir = {}
 		for who, old in succeeds.items():
 			heir[old] = who  # in order added, so the newest successor wins
-		def fold(name):
-			seen = {name}
-			while name in heir and heir[name] not in seen:
-				name = heir[name]
-				seen.add(name)
-			return name
+		return names, succeeds, heir
+
+	@staticmethod
+	def _fold(heir, name):
+		"""`name`'s newest successor through a chain of restarts, or itself."""
+		seen = {name}
+		while name in heir and heir[name] not in seen:
+			name = heir[name]
+			seen.add(name)
+		return name
+
+	def _teams(self, open_rally, projects, brief):
+		names, succeeds, heir = self._succession(open_rally)
+		fold = lambda name: self._fold(heir, name)
 		names = [n for n in names if n not in heir]
 		claims = {}
 		for own in (True, False):
@@ -1065,6 +1146,10 @@ class Feed:
 					deafs = [self._deaf_s(s, now_ms()) for s in mine]
 					if all(d is not None for d in deafs):
 						t["session"]["deaf_s"] = min(deafs)
+				state = self._state(mine, now_ms())
+				t["state"] = state[0]
+				if state[1]:
+					t["state_why"] = state[1]
 				if working:
 					self.last_ran[name] = now_ms()
 			# Without a roster read `running` is unknown, and left out: Rally
@@ -1073,6 +1158,30 @@ class Feed:
 				t["last_ran_ms"] = self.last_ran[name]
 			out.append(t)
 		return out
+
+	@staticmethod
+	def _state(mine, now):
+		"""(state, why) of a team's or caretaker's sessions (roster rows), one
+		rule for the branch and the caretakers' discs (YGG-87): "working"
+		while any session declares busy (in a turn); "job" while none does
+		and one is in a shell command (Marshal's `shell`: its own job runs,
+		as a CI wait does); "unreachable" when it can't be woken: no session
+		on the roster ("no session"), every session parked on its usage
+		limit ("limited", MAR-165) or deaf ("deaf", YGG-82); otherwise
+		"idle", a Marshal wait included, since every agent parks in one
+		between turns."""
+		if not mine:
+			return "unreachable", "no session"
+		acts = [str((s.get("declared") or {}).get("activity") or "idle") for s in mine]
+		if "busy" in acts:
+			return "working", ""
+		if "shell" in acts:
+			return "job", ""
+		if all(Feed._limited(s) is not None for s in mine):
+			return "unreachable", "limited"
+		if all(Feed._deaf_s(s, now) is not None for s in mine):
+			return "unreachable", "deaf"
+		return "idle", ""
 
 	@staticmethod
 	def _newest_status(mine):

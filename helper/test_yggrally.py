@@ -788,6 +788,106 @@ class SuccessionTests(Fixture):
 		self.assertEqual(sorted(teams), sorted(live + ["lone-heron"]))
 
 
+class CaretakerTests(Fixture):
+	"""YGG-87: each team's state word, and the watchman and lamplighter as
+	their own sessions, on 12-21's live shapes."""
+
+	def live(self, designation=None, sessions=None, on_watch="sapphire-cove", marshal_fail=None):
+		r = routes()
+		r["/v1/rallies"] = {"open": dict(r["/v1/rallies"]["open"], projects=["YGG", "MAR"],
+			teams=["lucid-stag", "rugged-gull", "sparkling-pronghorn", "trusty-ladybug"],
+			sessions=[
+				{"session": "seafaring-springbok", "remove": False, "succeeds": "lucid-stag"},
+				{"session": "petite-alder", "remove": False, "succeeds": "rugged-gull"},
+				{"session": "glacial-serval", "remove": False},
+				{"session": "sapphire-cove", "remove": False, "succeeds": "sparkling-pronghorn"}])}
+		r["/v1/designation"] = designation if designation is not None else {
+			"ended": False, "watchman": {"name": "lucid-stag", "seq": 5756, "scope": "all"},
+			"watchmen": [{"name": "lucid-stag", "seq": 5756, "scope": "all", "credential": "watchman"}]}
+		r["/v1/brief"] = {"claims": [
+			{"story": "YGG-87", "team": "glacial-serval", "at_ms": NOW - 60000, "state": "claimed"},
+			{"story": "RAL-260", "team": "rugged-gull", "at_ms": NOW - 90000, "state": "claimed"},
+			# the watchman's own claim, under its predecessor, in another project
+			{"story": "MAR-170", "team": "lucid-stag", "at_ms": NOW - 30000, "state": "claimed", "part": 2}],
+			"teams": []}
+		for s in ("YGG-87", "RAL-260", "MAR-170"):
+			r["/v1/stories/" + s] = {"detail": {"history": []}}
+		def row(nick, wake, act, task="", waiting=False, **rec):
+			return {"nickname": nick, "session_id": nick + "-id", "wake": wake,
+				"declared": {"activity": act, "current_task": task, "last_activity_at": NOW - 1000},
+				"recorded": dict({"waiting": waiting, "bound_to_connection": True,
+					"current_task_at": NOW - 5000 if task else 0}, **rec)}
+		roster = {"read_at": NOW, "sessions": sessions if sessions is not None else [
+			row("seafaring-springbok", "waiting", "idle", "Watchman: reading heads, clearing merges", True),
+			row("petite-alder", "busy", "busy", "RAL-260 #349: adding drop check"),
+			row("glacial-serval", "waiting", "shell", "YGG-87: caretakers in the feed", True),
+			row("sapphire-cove", "waiting", "shell", "Lamplighter: ci-local slots now 4", True),
+			dict(row("trusty-ladybug", "none", "idle"),
+				declared={"activity": "idle", "last_activity_at": NOW - 3600000})]}
+		lamp = os.path.join(self.tmp, "health.json")
+		_write(lamp, {"at": NOW, "interval": 60, "on_watch": on_watch, "units": []})
+		cmd = self.roster_cmd(fail=marshal_fail) if marshal_fail else self.roster_cmd(roster)
+		f = self.feed(FakeService(r), cmd, lamplighter=lamp)
+		f.tick_side_sources({"roster": True})
+		return f.state(True)
+
+	def test_each_team_says_its_state(self):
+		teams = {t["name"]: t for t in self.live()["teams"]}
+		self.assertEqual(teams["petite-alder"]["state"], "working")
+		self.assertEqual(teams["glacial-serval"]["state"], "job")
+		# parked in a Marshal wait between turns: idle, not stuck
+		self.assertEqual(teams["seafaring-springbok"]["state"], "idle")
+		# no wake path, quiet an hour: can't be woken
+		self.assertEqual((teams["trusty-ladybug"]["state"], teams["trusty-ladybug"]["state_why"]),
+			("unreachable", "deaf"))
+		self.assertNotIn("state_why", teams["petite-alder"])
+
+	def test_no_session_and_limited_are_unreachable(self):
+		s = [{"nickname": "petite-alder", "wake": "limited", "declared": {"activity": "idle"},
+			"recorded": {"usage_limited": {"since": NOW - 60000}}}]
+		teams = {t["name"]: t for t in self.live(sessions=s)["teams"]}
+		self.assertEqual((teams["petite-alder"]["state"], teams["petite-alder"]["state_why"]),
+			("unreachable", "limited"))
+		self.assertEqual((teams["glacial-serval"]["state"], teams["glacial-serval"]["state_why"]),
+			("unreachable", "no session"))
+
+	def test_the_watchman_is_the_designation_followed_to_the_roster(self):
+		w = self.live()["caretakers"]["watchman"]
+		self.assertEqual(w["name"], "seafaring-springbok")
+		self.assertEqual(w["designated"], "lucid-stag")
+		self.assertEqual(w["state"], "idle")
+		self.assertEqual(w["status"], "Watchman: reading heads, clearing merges")
+		self.assertEqual(w["status_at_ms"], NOW - 5000)
+		# its claim, held under the name it succeeds, in any project
+		self.assertEqual((w["story"], w["part"]), ("MAR-170", 2))
+
+	def test_the_lamplighter_is_on_watch_followed_to_the_roster(self):
+		lamp = self.live(on_watch="sparkling-pronghorn")["caretakers"]["lamplighter"]
+		self.assertEqual(lamp["name"], "sapphire-cove")
+		self.assertEqual((lamp["state"], lamp["activity"]), ("job", "shell"))
+		self.assertEqual(lamp["status"], "Lamplighter: ci-local slots now 4")
+		self.assertNotIn("story", lamp)
+
+	def test_nobody_on_watch_is_said_plainly_never_a_stale_name(self):
+		gone = [s for s in [{"nickname": "petite-alder", "wake": "busy", "declared": {"activity": "busy"}}]]
+		c = self.live(sessions=gone)["caretakers"]
+		self.assertEqual((c["watchman"]["name"], c["watchman"]["state"]), ("", "none"))
+		self.assertIn("lucid-stag", c["watchman"]["why"])
+		self.assertEqual((c["lamplighter"]["name"], c["lamplighter"]["state"]), ("", "none"))
+		c = self.live(designation={"watchmen": []}, on_watch="")["caretakers"]
+		self.assertEqual(c["watchman"], {"name": "", "state": "none", "why": "no watchman is designated"})
+		self.assertEqual(c["lamplighter"]["why"], "no lamplighter on watch")
+
+	def test_marshal_down_or_no_designation_route(self):
+		c = self.live(marshal_fail="connection refused")["caretakers"]
+		self.assertEqual(c["watchman"]["state"], "none")
+		self.assertEqual(c["lamplighter"]["why"], "Marshal isn't read")
+		# a service without the designation route: the rest of the line stands
+		r = self.live(designation={})
+		self.assertEqual(r["caretakers"]["watchman"]["why"], "no watchman is designated")
+		self.assertTrue(r["service"]["up"])
+
+
 class ProbeTests(Fixture):
 	def test_seed_then_only_new_ticker_records(self):
 		records = list(RECORDS)
