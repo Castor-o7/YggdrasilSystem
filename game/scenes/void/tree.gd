@@ -98,6 +98,17 @@ const PULSE_MIN := 0.08
 const PULSE_MAX := 0.5
 const CPU_FULL := 2.0
 const SAP_FLOOR := 0.5
+## An active team (YGG-88: the helper's state is working or job, its one
+## rule, YGG-87) always carries the sap, at SAP_FLOOR's light and at least
+## ACTIVE_PULSE pulses a second; its effort only lifts it. A thinking agent
+## waits on the model at no CPU and between tool calls, so effort alone
+## drew it dark. An idle team is still, whatever its effort.
+const ACTIVE_PULSE := 0.2
+## And its heat (the bough's warmth toward gold, its halo and glow) is at
+## least ACTIVE_HEAT, a running job's heat before YGG-66 (YGG-10), so the
+## golden flow is as present as it was then; an idle one's is held under
+## the bead's threshold, as a team's with no job was.
+const ACTIVE_HEAT := 0.8
 const STUCK_AFTER := 300.0
 const COOL_OVER := 1200.0
 const TRUNK_CPU_FULL := 4.0
@@ -324,7 +335,7 @@ func _sync(dt: float) -> void:
 		b.heat = lerpf(b.heat, want_heat, 1.0 - exp(-dt / HEAT_TAU))
 		# The bead advances by its speed each frame, so a change of pace
 		# never moves it; it only walks faster.
-		if _effort(app) and alive_now:
+		if (_effort(app) or _active(app)) and alive_now:
 			var e := _sap_of(app)
 			var ease := 1.0 - exp(-dt / HEAT_TAU)
 			b.glow = lerpf(b.glow, e.x, ease)
@@ -590,15 +601,27 @@ func _effort(app) -> bool:
 	return _rally and app != null and app.get("has_effort") == true
 
 
+## Rally mode: the team is active by the helper's state (YGG-87, YGG-88):
+## working, or its own job running.
+func _active(app) -> bool:
+	return _rally and app != null and str(app.get("state")) in ["working", "job"]
+
+
 ## A team's sap: x its light, y its pulse rate (pulses a second); zero
-## when it does nothing.
+## when it does nothing. With the helper's state, an active team always
+## flows and any other is still (YGG-88); a feed from before it has no
+## state, and the effort alone decides, as it did.
 func _sap_of(app) -> Vector2:
 	var cpu: float = clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0)
 	var act: float = app.active_frac
-	if act <= 0.0 and cpu < 0.05:
+	var on := _active(app)
+	if not on and (not str(app.get("state")).is_empty() or (act <= 0.0 and cpu < 0.05)):
 		return Vector2.ZERO
 	var light := lerpf(SAP_FLOOR, 1.0, cpu) * (1.0 - 0.8 * _cool_of(app))
-	return Vector2(light, lerpf(PULSE_MIN, PULSE_MAX, act))
+	var rate := lerpf(PULSE_MIN, PULSE_MAX, act)
+	if on:
+		rate = maxf(rate, ACTIVE_PULSE)
+	return Vector2(light, rate)
 
 
 ## How far a stuck claim has cooled: 0 unless the helper calls it stuck
@@ -616,6 +639,10 @@ func _cool_of(app) -> float:
 ## the team's, held under the bead's threshold unless a job runs. With
 ## the helper's effort, the team's process-tree CPU.
 func _heat_of(app) -> float:
+	if _active(app):
+		return maxf(ACTIVE_HEAT, clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0))
+	if _rally and app != null and not str(app.get("state")).is_empty():
+		return minf(RALLY_REST_HEAT, clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0) if _effort(app) else app.cpu)
 	if _effort(app):
 		return clampf(app.effort_cpu / CPU_FULL, 0.0, 1.0)
 	var h := clampf(app.cpu, 0.0, 1.0)
@@ -770,7 +797,7 @@ func _lay_out() -> void:
 		bough.set_instance_shader_parameter("active", b.bud_k)
 		bough.set_instance_shader_parameter("hidden", b.dim_k)
 		bough.set_instance_shader_parameter("sap", b.sap)
-		bough.set_instance_shader_parameter("sap_glow", b.glow if _effort(app) or b.glow > 0.0 else -1.0)
+		bough.set_instance_shader_parameter("sap_glow", b.glow if _effort(app) or _active(app) or b.glow > 0.0 else -1.0)
 	_lay_trunk(get_process_delta_time())
 	_redraw_crown_if_changed()
 	# Captions are placed on the settled tree: never mid-glide.
@@ -788,7 +815,7 @@ func _lay_trunk(dt: float) -> void:
 	for entry in _laid:
 		var b: Branch = entry[1]
 		var app = entry[2]
-		if not _effort(app) or not app.alive:
+		if not (_effort(app) or _active(app)) or not app.alive:
 			continue
 		cpu += app.effort_cpu
 		rate += b.rate
