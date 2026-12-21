@@ -1372,8 +1372,6 @@ func _subline(app) -> String:
 	var story := str(app.story).to_upper()
 	if not story.is_empty() and app.part > 0:
 		story += " P%d" % app.part
-	if _asks(app) and not _ask_variant.is_empty():
-		return "NEEDS INPUT" if story.is_empty() else "NEEDS INPUT · %s" % story
 	if _sessionless(app):
 		return "NO SESSION · %s" % story
 	if not str(app.stall).is_empty():

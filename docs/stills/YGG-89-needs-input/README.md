@@ -15,8 +15,8 @@ shows all of them; for 1 and 3 it uses the frame where the pulse peaks.
 | 2 | A gold crest rises once, over 3 s, as the state comes in, then waits just under the tip, held. | In motion it never travels. In a still it looks like a moving crest stopped, so it's the weakest at a glance. |
 | 3 | The whole hairline breathes together in amber, slowly, once every 4 s. | The branch changes colour, and it brightens and dims everywhere at once rather than travelling. |
 
-Text: the existing second line reads `NEEDS INPUT · YGG-87` (or `NEEDS INPUT` without a claim) where
-it would read the story. There are no other new words.
+Text: none. Josh: "We just want to visually represent the state, not textually". The second line
+stays the story line as today (`YGG-87 · 6H 47M`); the drawing alone says "needs input".
 
 Rendered off-display (a nested virtual KWin, scratch XDG dirs) by
 `YGG_SAP_VARIANT=B|C YGG_ASK_VARIANT=1|2|3 YGG_ENERGY_LINE=<line> godot res://tools/energy_probe.tscn`.
