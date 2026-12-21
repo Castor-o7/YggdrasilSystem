@@ -115,7 +115,7 @@ void fragment() {
 	}
 	vec3 rgb = mix(col, light_color.rgb, min(1.0, flow * 0.7 + sg)) * mix(1.0, headroom, max(flow, sg));
 	if (sap_style >= 1) {
-		float gk = sap_style == 1 ? 0.95 : 1.6;
+		float gk = sap_style == 1 ? 0.95 : (sap_style == 3 ? 4.0 : 1.6);   // C: the thread is gold outright
 		rgb = mix(mix(col, gold_color.rgb, min(1.0, flow * gk)), light_color.rgb, min(1.0, sg))
 			* mix(1.0, headroom, max(flow, sg));
 	}

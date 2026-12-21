@@ -9,7 +9,7 @@ scratch XDG_DATA_HOME. Each passed 13 checks, with 0 SCRIPT or SHADER ERRORs.
 - **A, gold flow** (`A-*`): the same, but the Swell mixes toward gold. This is the smallest change.
 - **B, gold crest** (`B-*`): an active branch stays calm and thin (heat 0.25). A narrow, full gold crest, about
   a sixth of the branch, travels root to tip, so the motion is the signal.
-- **C, gold coil** (`C-*`): calm and thin as in B, with a fine gold thread winding round the hairline (10 turns
+- **C, gold coil** (`C-*`): calm and thin as in B, with a fine thread in full gold_color winding round the hairline (10 turns
   per branch). Its turns run up the branch with the sap, brightest at the swell.
 
 `side-by-side.png` shows four frames of each, 0.6 s apart. Each clip is 10 s at 5 fps.
