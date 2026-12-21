@@ -36,6 +36,10 @@ const BUILT_IN := {"kind": "state", "interval": 30, "service": {"up": true},
 			"effort": {"active_frac": 0.0, "last_activity_ms": 0}},
 		{"name": "idle-ibis", "running": false, "state": "idle",
 			"session": {"count": 1, "working": 0, "names": ["idle-ibis"], "activity": "idle"},
+			"effort": {"active_frac": 0.6, "cpu": 1.5, "last_activity_ms": 0}},
+		# YGG-89: blocked on its operator. Not active, so still and unlit for now.
+		{"name": "asking-auk", "running": false, "state": "needs input", "state_why": "input needed",
+			"session": {"count": 1, "working": 0, "names": ["asking-auk"], "activity": "waiting: input needed"},
 			"effort": {"active_frac": 0.6, "cpu": 1.5, "last_activity_ms": 0}}]}
 
 
