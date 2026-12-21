@@ -77,6 +77,8 @@ func _on_rally() -> void:
 	_note_relit()
 	var failing := active() and quiet()
 	_ghost = failing
+	if block != null:
+		block.state = Rally.caretaker_state(OWNER) if active() else ""
 	if block != null and block.failing != failing:
 		block.failing = failing
 	queue_redraw()

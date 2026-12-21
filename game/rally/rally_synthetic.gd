@@ -103,6 +103,8 @@ const PARKS_AT := 8.0                    # sleek-moth leaves the rally
 const KINDS := ["submit", "verify", "claim", "merge", "submit", "verify", "send_back"]
 
 var scenario := "calm"
+## The caretakers section a probe wants (YGG-87); empty, the calm pair.
+var caretakers := {}
 var speed := 1.0
 
 var _t := 0.0
@@ -393,6 +395,13 @@ func state_at(t: float) -> Dictionary:
 		d["teams"] = _teams_at(t) if open else []
 	else:
 		d["service"] = {"up": false, "reason": "the service took too long to reply", "since_ms": _ms(FAULT_AT)}
+	if _service_up(t):
+		# The caretakers as their own sessions (YGG-87); a probe may set others.
+		d["caretakers"] = caretakers.duplicate(true) if not caretakers.is_empty() else {
+			"watchman": {"name": "mellow-weevil", "designated": "mellow-weevil", "state": "idle",
+				"activity": "idle", "wake": "waiting", "status": "Watchman: reading heads"},
+			"lamplighter": {"name": "sparkling-pronghorn", "state": "job", "activity": "shell",
+				"wake": "waiting", "status": "Lamplighter: rolling the daemon", "story": "MAR-120"}}
 	if _marshal_up(t):
 		d["marshal"] = {"up": true, "sessions": 7, "read_at_ms": _ms(t)}
 	elif scenario == "no_reader":

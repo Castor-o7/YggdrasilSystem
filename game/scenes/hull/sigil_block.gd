@@ -65,6 +65,41 @@ var failing := false:
 ## and the inscription warms toward gold as it rises.
 var warp := 0.0
 const WARP_SPIN := 6.0
+## The caretaker's state as the rings' motion (YGG-87, Josh 12-21: "a very
+## very slow ring indicates idle"): "" leaves the rings at their own pace,
+## as every other instrument; otherwise one of MOTIONS[motion]'s states.
+## The watchman's and the lamplighter's discs set it from the feed's
+## caretakers. Outside the warp only: as warp rises the state's pace eases
+## to 1, so the warp's spin is exactly what it was.
+var state := ""
+## Which mapping of state to motion (Josh picks one; the others stay for
+## the record, as the lamps' styles do). Each state is [pace, rhythm]:
+## pace multiplies every ring's speed; the rhythm shapes it in time.
+##   steady  the pace, evenly
+##   tide    the pace swelling and ebbing over TIDE seconds
+##   tick    the pace in one short step every TICK seconds, still between
+##   inner   the arcs ring at the pace, the outer rings at IDLE's
+static var motion := "tide"
+## This block's mapping instead of `motion`, for tools that lay several out.
+var motion_here := ""
+const MOTIONS := {
+	"tide": {"working": [1.6, "steady"], "job": [0.9, "tide"], "idle": [0.12, "steady"],
+		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+	"tick": {"working": [1.6, "steady"], "job": [0.9, "tick"], "idle": [0.12, "steady"],
+		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+	"inner": {"working": [1.6, "steady"], "job": [1.6, "inner"], "idle": [0.12, "steady"],
+		"unreachable": [0.0, "steady"], "none": [0.0, "steady"]},
+}
+const IDLE_PACE := 0.12
+const TIDE := 7.0
+const TIDE_DEPTH := 0.85
+const TICK := 2.4
+const TICK_STEP := 0.5           # seconds of each tick's movement
+const PACE_EASE := 2.5           # seconds to settle into a new state's pace
+var _pace := 1.0                 # eased toward the state's pace
+var _rt := 0.0                   # the rhythm's own clock
+var _ts := [0.0, 0.0, 0.0]       # each ring's clock (the ticks share the arcs')
+
 ## The register's level for this instrument (YGG-4): CAUTION when it is the
 ## one at fault, its frame warms toward the caution amber; CRITICAL toward
 ## alarm, past the mood every frame already has. Set by the hull.
@@ -266,17 +301,53 @@ func _build_glyphs() -> void:
 
 func _process(dt: float) -> void:
 	_centre_core(dt)
-	_t += dt * (1.0 + (WARP_SPIN - 1.0) * warp)
+	var spin := 1.0 + (WARP_SPIN - 1.0) * warp
+	_t += dt * spin
+	var rates := _rates(dt)
+	for i in RINGS.size():
+		_ts[i] += dt * spin * lerpf(rates[i], 1.0, clampf(warp, 0.0, 1.0))
 	# Turn and breathe; nothing is redrawn.
 	for i in RINGS.size():
-		_ring_nodes[i].rotation = _t * RINGS[i]["speed"]
-	_ring_nodes[RINGS.size()].rotation = -_t * RINGS[2]["speed"]
+		_ring_nodes[i].rotation = _ts[i] * RINGS[i]["speed"]
+	_ring_nodes[RINGS.size()].rotation = -_ts[2] * RINGS[2]["speed"]
 	_rings.modulate.a = 0.85 + 0.15 * Palette.breath()
 	_ring_nodes[1].modulate = Color.WHITE.lerp(Palette.color("core"), 0.8 * warp)
 	_inscription_guard -= dt
 	if _inscription_guard <= 0.0:
 		_inscription_guard = INSCRIPTION_REFRESH
 		_ring_nodes[1].queue_redraw()
+
+
+## The state's [pace, rhythm] under this block's mapping (YGG-87).
+func _want() -> Array:
+	if state.is_empty():
+		return [1.0, "steady"]
+	var map := motion_here if not motion_here.is_empty() else motion
+	return MOTIONS.get(map, MOTIONS["tide"]).get(state, [1.0, "steady"])
+
+
+## Into the state's pace at once, without the ease: for tools.
+func settle() -> void:
+	_pace = float(_want()[0])
+
+
+## Each ring's rate this frame, from the state (YGG-87): 1 with no state.
+func _rates(dt: float) -> Array:
+	var want := _want()
+	var pace: float = want[0]
+	_pace = lerpf(_pace, pace, 1.0 - exp(-dt * 3.0 / PACE_EASE)) if absf(_pace - pace) > 0.0005 else pace
+	_rt += dt
+	var r := _pace
+	match str(want[1]):
+		"tide":
+			r = _pace * (1.0 + TIDE_DEPTH * sin(TAU * _rt / TIDE))
+		"tick":
+			# A sin² step: the same mean as the pace, all of it in TICK_STEP.
+			var u := fmod(_rt, TICK)
+			r = _pace * (TICK / TICK_STEP) * 2.0 * pow(sin(PI * u / TICK_STEP), 2.0) if u < TICK_STEP else 0.0
+		"inner":
+			return [IDLE_PACE, IDLE_PACE, _pace]
+	return [r, r, r]
 
 
 ## The disc: a faint fill so the instrument has a floor over the desktop.

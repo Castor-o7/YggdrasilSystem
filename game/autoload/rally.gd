@@ -305,6 +305,15 @@ func feed_fault() -> String:
 ## Counts the teams in the rally's picture (alive, or held while the feed is
 ## lost and the tree frozen, YGG-30) that aren't resting. While Marshal is
 ## down a team's `running` holds its last known value.
+## A caretaker's state from the feed (YGG-87): "watchman" or "lamplighter";
+## "" when the feed doesn't say (an older helper, or none read yet).
+func caretaker_state(role: String) -> String:
+	var c = state.get("caretakers", {})
+	if not c is Dictionary or not c.get(role) is Dictionary:
+		return ""
+	return str(c[role].get("state", ""))
+
+
 func running_count() -> int:
 	var n := 0
 	for team in _crew_teams():
@@ -382,7 +391,7 @@ func _ingest_state(d: Dictionary) -> void:
 	var service_up := bool(service.get("up", false))
 	if service_up:
 		_set_up("service")
-		for section in ["service", "rally", "ledger", "roadmaps", "waiting", "inbox", "stalls"]:
+		for section in ["service", "rally", "ledger", "roadmaps", "waiting", "inbox", "stalls", "caretakers"]:
 			if d.has(section):
 				state[section] = d[section]
 				_got[section] = clock
