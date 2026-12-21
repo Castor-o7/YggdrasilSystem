@@ -132,7 +132,7 @@ const LABELS_EVERY := 2.0
 ## The void's scenery fades under what the hull says (YGG-48): each block
 ## and the caption lines under it are a quiet rect the ether keeps out of.
 const QUIET_GROUP := "hud_quiet"
-const CAPTION_DEPTH := 58.0   # the lines an instrument draws under its disc
+const CAPTION_DEPTH := 71.0   # the lines an instrument draws under its disc: a status (YGG-87) and three
 
 
 ## Where the void should keep quiet, in canvas coordinates; none while the

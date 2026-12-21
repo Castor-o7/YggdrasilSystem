@@ -207,8 +207,10 @@ func _draw() -> void:
 	_centred(font, "LAMPLIGHTER", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
 	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if live else 0.4))
 	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if live and lit == n else light, 0.7))
-	# Under the disc.
+	# Under the disc: its own status first (YGG-87), then the lamps.
 	var y := block.size.y + 14.0
+	if not Rally.failing("service"):
+		y = WATCHMAN.draw_status(self, font, WATCHMAN.status_line(OWNER), Vector2(c.x - R + 8.0, y), 2.0 * R - 16.0)
 	for line in lines(live):
 		draw_string(font, Vector2(c.x - R + 8.0, y), _fit(font, line[0], 2.0 * R - 16.0, 9), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
 		y += 13.0

@@ -12,9 +12,10 @@ extends Node2D
 ##                Calm, no sweep, while nobody is stuck: the ring and the line
 ##                under the disc read the same rule.
 ##   centre       the count waiting, and one caps line.
-##   under        up to three lines: two waiting rows, then the longest-stuck
-##                team (YGG-71) or nothing when none is, or, with the service
-##                down, why and how long ago it was read.
+##   under        the watchman's own Marshal status, one short line (YGG-87),
+##                then up to three lines: two waiting rows, then the
+##                longest-stuck team (YGG-71) or nothing when none is, or, with
+##                the service down, why and how long ago it was read.
 ##
 ## It also proposes to the Register what the band is for (Josh's ruling,
 ## YGG-61): operator action items and ship-level faults. The service or
@@ -34,6 +35,8 @@ const LINES := 3
 const SWEEP_STEP := deg_to_rad(1.0)
 
 const STUCK_AFTER := 300.0       # s: the helper's STUCK_AFTER_MS, for the ring's start
+const TREE := preload("res://scenes/void/tree.gd")   # a team's stale-status rule and mark (YGG-79)
+const STATUS_ALPHA := 0.55        # the status line, as the other lines under a disc
 var block: SigilBlock
 var _ghost := false               # the service failing, as last drawn
 var _sweep := -1.0                # 0..1 as last drawn; below 0, none
@@ -223,8 +226,10 @@ func _draw() -> void:
 	_centred(font, "WATCHMAN", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
 	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if service else 0.4))
 	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if service else Palette.color("alarm"), 0.8))
-	# Under the disc.
+	# Under the disc: its own status first (YGG-87), then what it watches.
 	var y := block.size.y + 14.0
+	if service:
+		y = draw_status(self, font, status_line(OWNER), Vector2(c.x - R + 8.0, y), 2.0 * R - 16.0)
 	for line in _lines(rows, service):
 		draw_string(font, Vector2(c.x - R + 8.0, y), _fit(font, line[0], 2.0 * R - 16.0, 9), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
 		y += 13.0
@@ -255,6 +260,49 @@ func _lines(rows: Array, service: bool) -> Array:
 	if not s.is_empty():
 		out.append(["STUCK %s" % str(s[0]).to_upper(), Palette.dim(Palette.color("caution"), 0.8)])
 	return out.slice(0, LINES)
+
+
+## A caretaker's own Marshal status, for one short line under its disc
+## (YGG-87): [text, colour, stale], or [] while it has none or nobody is on
+## watch. The feed's `caretakers.<role>.status`, on one line and in the
+## captions' caps, without a leading "Watchman:" or "Lamplighter:" the disc
+## already says; cut to the disc, never wrapped. Stale as a team's is
+## (YGG-79): dated by the daemon and older than the tree's STATUS_STALE_S, so
+## a step dimmer and marked with a dot. A caretaker holds no claim to judge it
+## by: on watch, its status is its work. With no daemon time it's never stale.
+static func status_line(role: String, now := -1.0) -> Array:
+	var all = Rally.state.get("caretakers", {})
+	if not all is Dictionary or not all.get(role) is Dictionary:
+		return []
+	var me: Dictionary = all[role]
+	if str(me.get("state", "")) == "none" or str(me.get("name", "")).is_empty():
+		return []
+	var text := " ".join(str(me.get("status", "")).strip_edges().split("\n", false)).strip_edges()
+	if text.to_lower().begins_with(role + ":"):
+		text = text.substr(role.length() + 1).strip_edges()
+	if text.is_empty():
+		return []
+	if now < 0.0:
+		now = Time.get_unix_time_from_system()
+	var at := float(me.get("status_at_ms", 0)) / 1000.0
+	var stale := at > 0.0 and now - at > TREE.STATUS_STALE_S
+	var alpha := STATUS_ALPHA * (TREE.STALE_DIM if stale else 1.0)
+	return [text.to_upper(), Palette.dim(Palette.color("light"), alpha), stale]
+
+
+## Draws a status_line at `at` (a baseline), cut to `width` with room for the
+## stale mark, and the mark: a dot past its end, as the tree's (YGG-79).
+## Returns the next line's baseline; `at`'s own when there's no line.
+static func draw_status(ci: CanvasItem, font: Font, line: Array, at: Vector2, width: float) -> float:
+	if line.is_empty():
+		return at.y
+	var mark := TREE.MARK_GAP + 2.0 * TREE.MARK_R
+	var text := _fit(font, line[0], width - (mark if line[2] else 0.0), 9)
+	ci.draw_string(font, at, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
+	if line[2]:
+		var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 9).x
+		ci.draw_circle(at + Vector2(w + TREE.MARK_GAP + TREE.MARK_R, -9.0 * 0.35), TREE.MARK_R, line[1])
+	return at.y + 13.0
 
 
 ## Text with its ink centred on `at` (YGG-59), its box added to core_box.
