@@ -187,26 +187,20 @@ func _draw() -> void:
 		draw_arc(c, r, a0, a0 + span, 32, Palette.dim(frame, 0.35 * fade), 1.4, true)
 		if f > 0.0:
 			draw_arc(c, r, a0, a0 + span * f, maxi(4, int(32 * f)), Palette.dim(light, 0.8 * fade), 2.0, true)
-	# The centre: three rows that never meet.
+	# The centre (YGG-91, Josh 12-22: no numerals in the cores): the name, and
+	# ALL LIT in gold while every lamp is, or why the report is missing.
+	# How many are dark is the lamps' own: each dark one on the outer ring.
 	var font := Palette.FONT
 	var lit := n - dark().size()
-	var count := "%d / %d" % [lit, n] if n > 0 else "–"
-	var caps := "NO REPORT"
-	if n > 0:
-		caps = "ALL LIT" if lit == n else "%d DARK" % (n - lit)
+	var caps := "ALL LIT" if n > 0 and lit == n else ""
+	var caps_col := Palette.dim(gold, 0.7)
 	if never_read():
 		caps = "NO REPORT"
+		caps_col = Palette.dim(light, 0.7)
 	elif not live:
 		caps = "REPORT QUIET"
-	# While failing the rows rise, so the caps end above the rabbits' hop
-	# (SigilBlock.text_floor, YGG-29), as the watchman's do.
-	var rows_y := [-27.0, -2.0, 27.0]
-	if block.failing:
-		var caps_y := minf(27.0, block.text_floor() - 4.0)
-		rows_y = [caps_y - 42.0, caps_y - 20.0, caps_y]
-	_centred(font, "LAMPLIGHTER", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
-	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if live else 0.4))
-	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if live and lit == n else light, 0.7))
+		caps_col = Palette.dim(light, 0.7)
+	WATCHMAN.core_rows(self, font, "LAMPLIGHTER", caps, caps_col, c, block)
 	# Under the disc.
 	var y := block.size.y + 14.0
 	for line in lines(live):
