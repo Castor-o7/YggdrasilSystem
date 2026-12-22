@@ -204,30 +204,31 @@ func _draw() -> void:
 		var warm := s >= 1.0
 		var col := Palette.color("caution") if warm else gold
 		draw_arc(c, R - 1.0, -PI / 2.0, -PI / 2.0 + TAU * s, maxi(8, int(96 * s)), Palette.dim(col, 0.8), 1.4, true)
-	# The centre.
+	# The centre (YGG-91, Josh 12-22: no numerals in the cores): the name, and
+	# a caps word only when the rally is down. The queue is the arcs ring's
+	# own: an arc per submission, light unread, gold once read.
 	var font := Palette.FONT
-	var count := str(int(Rally.state.get("waiting", {}).get("count", n))) if Rally.state.has("waiting") else "–"
-	var reads := 0
-	for row in rows:
-		if row.has("read_commit"):
-			reads += 1
-	var caps := "WAITING · %d READ" % reads if service else "RALLY DOWN"
-	# Three rows that never meet: the name, the numeral, the caps line. While
-	# failing they rise, so the caps row ends above the rabbits' hop (YGG-29).
-	var rows_y := [-27.0, -2.0, 27.0]
-	if block.failing:
-		# Closer together and higher: the caps end above text_floor, the name
-		# stays inside the inner ring.
-		var caps_y := minf(27.0, block.text_floor() - 4.0)
-		rows_y = [caps_y - 42.0, caps_y - 20.0, caps_y]
-	_centred(font, "WATCHMAN", c + Vector2(0, rows_y[0]), 8, Palette.dim(light, 0.5))
-	_centred(Palette.DISPLAY, count, c + Vector2(0, rows_y[1]), 30, Palette.dim(light, 0.95 if service else 0.4))
-	_centred(font, caps, c + Vector2(0, rows_y[2]), 8, Palette.dim(gold if service else Palette.color("alarm"), 0.8))
+	core_rows(self, font, "WATCHMAN", "" if service else "RALLY DOWN",
+		Palette.dim(Palette.color("alarm"), 0.8), c, block)
 	# Under the disc.
 	var y := block.size.y + 14.0
 	for line in _lines(rows, service):
 		draw_string(font, Vector2(c.x - R + 8.0, y), _fit(font, line[0], 2.0 * R - 16.0, 9), HORIZONTAL_ALIGNMENT_LEFT, -1, 9, line[1])
 		y += 13.0
+
+
+## The core's rows (YGG-91), shared with the lamplighter: the name, and
+## under it `caps` when there is one, the pair's ink centred on `c`. While
+## failing they rise so the last ends above the rabbits' hop (YGG-29).
+static func core_rows(inst, font: Font, name: String, caps: String, caps_col: Color, c: Vector2, b: SigilBlock) -> void:
+	var light := Palette.color("light")
+	var ys := [-11.0, 11.0] if not caps.is_empty() else [0.0]
+	if b.failing:
+		var last := minf(ys[-1], b.text_floor() - 4.0)
+		ys = [last - 22.0, last] if not caps.is_empty() else [last]
+	inst._centred(font, name, c + Vector2(0, ys[0]), 8, Palette.dim(light, 0.5))
+	if not caps.is_empty():
+		inst._centred(font, caps, c + Vector2(0, ys[1]), 8, caps_col)
 
 
 ## [text, colour] for each line under the disc, at most LINES.
